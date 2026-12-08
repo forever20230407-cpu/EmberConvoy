@@ -1,0 +1,21 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ConvoyArena", "ConvoyArena.csproj", "{B7E4E5A2-8B9C-4E12-A35C-91A8C31F6401}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		ExportDebug|Any CPU = ExportDebug|Any CPU
+		ExportRelease|Any CPU = ExportRelease|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{B7E4E5A2-8B9C-4E12-A35C-91A8C31F6401}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B7E4E5A2-8B9C-4E12-A35C-91A8C31F6401}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B7E4E5A2-8B9C-4E12-A35C-91A8C31F6401}.ExportDebug|Any CPU.ActiveCfg = ExportDebug|Any CPU
+		{B7E4E5A2-8B9C-4E12-A35C-91A8C31F6401}.ExportDebug|Any CPU.Build.0 = ExportDebug|Any CPU
+		{B7E4E5A2-8B9C-4E12-A35C-91A8C31F6401}.ExportRelease|Any CPU.ActiveCfg = ExportRelease|Any CPU
+		{B7E4E5A2-8B9C-4E12-A35C-91A8C31F6401}.ExportRelease|Any CPU.Build.0 = ExportRelease|Any CPU
+	EndGlobalSection
+EndGlobal
