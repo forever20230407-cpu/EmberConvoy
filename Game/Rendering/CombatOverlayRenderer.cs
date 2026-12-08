@@ -19,6 +19,7 @@ public partial class CombatOverlayRenderer : Node2D
     private EnemyEntity[] _enemies = Array.Empty<EnemyEntity>();
     private ProjectileEntity[] _projectiles = Array.Empty<ProjectileEntity>();
     private VisualEffectEntity[] _effects = Array.Empty<VisualEffectEntity>();
+    private bool _showOverheadBars = true;
 
     public void Initialize(Font? font)
     {
@@ -30,12 +31,14 @@ public partial class CombatOverlayRenderer : Node2D
         IReadOnlyList<ConvoyUnit> units,
         EnemyEntity[] enemies,
         ProjectileEntity[] projectiles,
-        VisualEffectEntity[] effects)
+        VisualEffectEntity[] effects,
+        bool showOverheadBars = true)
     {
         _units = units;
         _enemies = enemies;
         _projectiles = projectiles;
         _effects = effects;
+        _showOverheadBars = showOverheadBars;
         QueueRedraw();
     }
 
@@ -43,7 +46,7 @@ public partial class CombatOverlayRenderer : Node2D
     {
         DrawProjectiles();
         DrawEffects();
-        DrawOverheadBars();
+        if (_showOverheadBars) DrawOverheadBars();
     }
 
     private void DrawProjectiles()
@@ -149,8 +152,12 @@ public partial class CombatOverlayRenderer : Node2D
                     Vector2 pos = fx.StartPos.Lerp(fx.EndPos, t);
                     Color col = fx.Color;
                     col.A *= alpha;
-                    DrawString(_font, pos + new Vector2(-18f, 1f), fx.Text, HorizontalAlignment.Center, 60f, 11, new Color(0f, 0f, 0f, alpha * 0.8f));
-                    DrawString(_font, pos + new Vector2(-19f, 0f), fx.Text, HorizontalAlignment.Center, 60f, 11, col);
+                    Color outlineCol = new(0.03f, 0.04f, 0.06f, alpha * 0.92f);
+                    DrawString(_font, pos + new Vector2(-24f, 1f), fx.Text, HorizontalAlignment.Center, 72f, 11, outlineCol);
+                    DrawString(_font, pos + new Vector2(-24f, -1f), fx.Text, HorizontalAlignment.Center, 72f, 11, outlineCol);
+                    DrawString(_font, pos + new Vector2(-25f, 0f), fx.Text, HorizontalAlignment.Center, 72f, 11, outlineCol);
+                    DrawString(_font, pos + new Vector2(-23f, 0f), fx.Text, HorizontalAlignment.Center, 72f, 11, outlineCol);
+                    DrawString(_font, pos + new Vector2(-24f, 0f), fx.Text, HorizontalAlignment.Center, 72f, 11, col);
                     break;
                 }
             }
@@ -159,43 +166,72 @@ public partial class CombatOverlayRenderer : Node2D
 
     private void DrawOverheadBars()
     {
-        // Convoy HP & Shield bars
+        // Wasteland Modularism Segmented Armored HP & Ion Shield micro-bars
+        Color frameCol = new(0.035f, 0.043f, 0.055f, 0.92f);
+        Color cavityCol = new(0.08f, 0.10f, 0.13f, 0.90f);
+        Color tickCol = new(0.035f, 0.043f, 0.055f, 0.85f);
+
         for (int i = 0; i < _units.Count; i++)
         {
             var u = _units[i];
             if (!u.IsAlive) continue;
 
-            float barW = u.IsMainTractor ? 34f : 26f + (u.Tier - 1) * 4f;
+            float barW = u.IsMainTractor ? 36f : 26f + (u.Tier - 1) * 4f;
             float hpRatio = Mathf.Clamp(u.Hp / Mathf.Max(1f, u.MaxHp), 0f, 1f);
             float shRatio = u.MaxShield > 0f ? Mathf.Clamp(u.Shield / u.MaxShield, 0f, 1f) : 0f;
 
             Vector2 origin = u.Position + new Vector2(-barW * 0.5f, -u.Spec.CollisionRadius - 15f - u.BounceZ);
-            DrawRect(new Rect2(origin - new Vector2(1f, 1f), new Vector2(barW + 2f, 5.5f)), new Color(0.05f, 0.05f, 0.06f, 0.82f));
+            // Outer steel frame + cavity
+            DrawRect(new Rect2(origin - new Vector2(1.5f, 1.5f), new Vector2(barW + 3f, 6.5f)), frameCol);
+            DrawRect(new Rect2(origin, new Vector2(barW, 3.5f)), cavityCol);
 
             Color hpCol = u.IsMainTractor
-                ? new Color(1.0f, 0.62f, 0.22f)
-                : new Color(0.38f, 0.92f, 0.46f);
-            if (hpRatio < 0.35f) hpCol = new Color(1.0f, 0.26f, 0.22f);
+                ? Color.FromHtml("#FF8A2B")
+                : Color.FromHtml("#74E36B");
+            Color hpHi = u.IsMainTractor
+                ? Color.FromHtml("#FFC15E")
+                : Color.FromHtml("#B8FFAE");
+            if (hpRatio < 0.32f)
+            {
+                hpCol = Color.FromHtml("#FF3E36");
+                hpHi = Color.FromHtml("#FF9A92");
+            }
 
-            DrawRect(new Rect2(origin, new Vector2(barW * hpRatio, 3.5f)), hpCol);
+            float fillW = barW * hpRatio;
+            if (fillW > 0.5f)
+            {
+                DrawRect(new Rect2(origin, new Vector2(fillW, 3.5f)), hpCol);
+                DrawRect(new Rect2(origin, new Vector2(fillW, 1.0f)), hpHi);
+            }
 
+            // Segmented module-chain cell dividers
+            int segs = u.IsMainTractor ? 6 : 4;
+            float step = barW / segs;
+            for (int s = 1; s < segs; s++)
+            {
+                DrawRect(new Rect2(origin.X + s * step - 0.5f, origin.Y, 1.0f, 3.5f), tickCol);
+            }
+
+            // Ion Cyan shield sliver
             if (shRatio > 0.01f)
             {
-                DrawRect(new Rect2(origin + new Vector2(0f, -2.5f), new Vector2(barW * shRatio, 2.0f)), new Color(0.36f, 0.86f, 1.0f, 0.95f));
+                DrawRect(new Rect2(origin + new Vector2(-1f, -3.2f), new Vector2(barW + 2f, 2.8f)), frameCol);
+                DrawRect(new Rect2(origin + new Vector2(0f, -2.5f), new Vector2(barW * shRatio, 1.8f)), Color.FromHtml("#2EE6FF"));
             }
         }
 
-        // Brute enemy HP bars
+        // Brute enemy armored HP bars
         for (int i = 0; i < _enemies.Length; i++)
         {
             var e = _enemies[i];
             if (!e.Active || e.Kind != EnemyKind.Brute || e.Hp >= e.MaxHp * 0.99f) continue;
 
-            const float w = 24f;
+            const float w = 26f;
             float ratio = Mathf.Clamp(e.Hp / Mathf.Max(1f, e.MaxHp), 0f, 1f);
             Vector2 pos = e.Position + new Vector2(-w * 0.5f, -e.Radius - 12f - e.JumpZ);
-            DrawRect(new Rect2(pos - new Vector2(1f, 1f), new Vector2(w + 2f, 4.5f)), new Color(0.06f, 0.05f, 0.05f, 0.82f));
-            DrawRect(new Rect2(pos, new Vector2(w * ratio, 2.5f)), new Color(0.95f, 0.28f, 0.24f));
+            DrawRect(new Rect2(pos - new Vector2(1.5f, 1.5f), new Vector2(w + 3f, 5.5f)), frameCol);
+            DrawRect(new Rect2(pos, new Vector2(w, 2.5f)), cavityCol);
+            DrawRect(new Rect2(pos, new Vector2(w * ratio, 2.5f)), Color.FromHtml("#FF3E36"));
         }
     }
 }

@@ -24,6 +24,8 @@ public partial class GameRoot : Node2D
     private CameraRig _camera = null!;
     private SoundSystem _sfx = null!;
 
+    private UiSystemContext _ui = null!;
+    private UiFxOverlay _uiFx = null!;
     private HudOverlay _hud = null!;
     private ShopOverlay _shopUi = null!;
     private EndScreenOverlay _modals = null!;
@@ -42,7 +44,15 @@ public partial class GameRoot : Node2D
     {
         GD.Randomize();
 
-        var uiFont = UiFactory.CreateChineseFont();
+        var uiTheme = new WastelandTheme();
+        var uiAtlas = new UiAtlas();
+        uiAtlas.LoadAll();
+
+        _uiFx = new UiFxOverlay { Name = "UiFxOverlay" };
+        AddChild(_uiFx);
+        _uiFx.Initialize();
+
+        _ui = new UiSystemContext(uiTheme, uiAtlas, _uiFx);
 
         _assets = new SpriteAssetLibrary();
         _assets.LoadAll();
@@ -63,7 +73,7 @@ public partial class GameRoot : Node2D
 
         _overlayRenderer = new CombatOverlayRenderer { Name = "CombatOverlayRenderer" };
         AddChild(_overlayRenderer);
-        _overlayRenderer.Initialize(uiFont);
+        _overlayRenderer.Initialize(uiTheme.PixelFont);
 
         _camera = new CameraRig { Name = "CameraRig", Enabled = true };
         AddChild(_camera);
@@ -75,15 +85,15 @@ public partial class GameRoot : Node2D
 
         _hud = new HudOverlay { Name = "HudOverlay" };
         AddChild(_hud);
-        _hud.Initialize(uiFont);
+        _hud.Initialize(_ui);
 
         _shopUi = new ShopOverlay { Name = "ShopOverlay" };
         AddChild(_shopUi);
-        _shopUi.Initialize(uiFont, _assets);
+        _shopUi.Initialize(_ui, _assets);
 
         _modals = new EndScreenOverlay { Name = "EndScreenOverlay" };
         AddChild(_modals);
-        _modals.Initialize(uiFont);
+        _modals.Initialize(_ui);
 
         _convoy = new ConvoyController();
         _enemies = new EnemySystem();
@@ -126,23 +136,30 @@ public partial class GameRoot : Node2D
         // Modals
         _modals.OnStartRunClicked += StartNewRun;
         _modals.OnRestartRunClicked += StartNewRun;
-        _modals.OnResumeClicked += () => SetPaused(false);
+        _modals.OnResumeClicked += () =>
+        {
+            _sfx.PlayMechSwitch();
+            SetPaused(false);
+        };
         _modals.OnToggleMuteClicked += () =>
         {
             _sfx.Muted = !_sfx.Muted;
+            if (!_sfx.Muted) _sfx.PlayMechSwitch();
             _modals.UpdatePauseButtons(_sfx.Muted, _camera.ShakeEnabled);
         };
         _modals.OnToggleShakeClicked += () =>
         {
             _camera.ShakeEnabled = !_camera.ShakeEnabled;
+            _sfx.PlayMechSwitch();
             _modals.UpdatePauseButtons(_sfx.Muted, _camera.ShakeEnabled);
         };
 
-        // Shop 5 Core Features + Next Wave
+        // Assembly Platform Core Operations + Drag-and-Drop + Next Wave
         _shopUi.OnBuyOfferClicked += HandleShopBuy;
         _shopUi.OnSellCarriageClicked += HandleShopSell;
         _shopUi.OnRerollClicked += HandleShopReroll;
         _shopUi.OnMoveCarriageClicked += HandleShopReorder;
+        _shopUi.OnMoveCarriageToClicked += HandleShopReorderTo;
         _shopUi.OnMergeClicked += HandleShopMerge;
         _shopUi.OnNextWaveClicked += StartNextWaveFromShop;
     }
@@ -210,7 +227,8 @@ public partial class GameRoot : Node2D
             _convoy.Units,
             _enemies.Enemies,
             _combat.Projectiles,
-            _combat.Effects);
+            _combat.Effects,
+            showOverheadBars: _phase == GamePhase.Combat);
     }
 
     private void EnterTitleState()
@@ -223,7 +241,8 @@ public partial class GameRoot : Node2D
         _enemies.ResetNewRun();
         _combat.ClearForWaveStart();
         _decals.ClearAll();
-        _camera.SnapTo(Vector2.Zero, 1.95f);
+        // Frame the live Main Tractor cleanly on the right-hand open arena beside the left Command Deck!
+        _camera.SnapTo(new Vector2(-118f, 6f), 2.35f);
 
         _hud.SetHudVisible(false);
         _shopUi.Close();
@@ -232,7 +251,7 @@ public partial class GameRoot : Node2D
 
     private void StartNewRun()
     {
-        _sfx.PlayUiClick();
+        _sfx.PlayLaunchIgnition();
         _isPaused = false;
         _currentWave = 1;
 
@@ -258,8 +277,8 @@ public partial class GameRoot : Node2D
 
         _hud.SetHudVisible(true);
         var w = _enemies.Spawner.CurrentWave;
-        _hud.ShowBanner($"第 {w.WaveNumber} 波开始！  坚持 {w.WaveDuration:0}s（刷怪 {w.SpawnRate:0.0}/秒 · 上限 {w.MaxPopulation}）",
-            new Color(1.0f, 0.88f, 0.42f), 2.5f);
+        _hud.ShowBanner($"第 {w.WaveNumber} 波出击 · 坚持 {w.WaveDuration:0}s（刷怪 {w.SpawnRate:0.0}/s · 上限 {w.MaxPopulation}）",
+            WastelandTheme.EmberBright, 2.5f);
     }
 
     private void EnterShopAfterWave()
@@ -271,7 +290,7 @@ public partial class GameRoot : Node2D
         int clearBonus = WaveConfig.GetWaveClearBonus(_currentWave);
         _convoy.Scrap += clearBonus;
 
-        // Clean arena & restore fleet previews before opening shop
+        // Clean arena & restore fleet previews before opening assembly platform
         _enemies.ClearAll();
         _combat.ClearForWaveStart();
         _convoy.PrepareForWaveStart();
@@ -281,13 +300,13 @@ public partial class GameRoot : Node2D
 
         _shopModel.OpenForWave();
         _shopUi.Open(_currentWave, _shopModel, _convoy);
-        string extra = sweptScrap > 0 ? $"（另回收地面废铁 +{sweptScrap}）" : "";
-        _shopUi.ShowToast($"第 {_currentWave} 波通关奖励 +{clearBonus} 废铁{extra}！", new Color(0.54f, 0.98f, 0.66f));
+        string extra = sweptScrap > 0 ? $"（另回收战场废铁 +{sweptScrap}）" : "";
+        _shopUi.ShowToast($"第 {_currentWave} 波通关奖励 +{clearBonus} 废铁{extra}", WastelandTheme.AuraMint, LedState.Mint);
     }
 
     private void StartNextWaveFromShop()
     {
-        _sfx.PlayUiClick();
+        _sfx.PlayLaunchIgnition();
         _shopUi.Close();
         BeginWave(_currentWave + 1);
     }
@@ -298,7 +317,7 @@ public partial class GameRoot : Node2D
         _isPaused = false;
         _hud.SetHudVisible(false);
         _shopUi.Close();
-        _modals.ShowGameOver(_currentWave, _enemies.TotalKills, _convoy.CarriageCount);
+        _modals.ShowGameOver(_currentWave, _enemies.TotalKills, _convoy.Units);
     }
 
     private void SetPaused(bool paused)
@@ -306,6 +325,7 @@ public partial class GameRoot : Node2D
         _isPaused = paused;
         if (paused)
         {
+            _sfx.PlayMechSwitch();
             _modals.ShowPause(_sfx.Muted, _camera.ShakeEnabled);
         }
         else
@@ -315,44 +335,76 @@ public partial class GameRoot : Node2D
     }
 
     // =========================================================================
-    // SHOP 5 CORE FEATURE HANDLERS
+    // ASSEMBLY PLATFORM CORE HANDLERS (BUY / SELL / REROLL / REORDER / FUSION)
     // =========================================================================
 
-    private void HandleShopBuy(int slotIndex)
+    private void HandleShopBuy(int slotIndex, int preferredInsertIndex)
     {
         if (slotIndex < 0 || slotIndex >= _shopModel.Offers.Length) return;
         var offer = _shopModel.Offers[slotIndex];
         if (offer.Sold) return;
 
+        var preSources = _shopUi.CaptureUnitCenters(offer.Type, 1);
+
         if (_convoy.TryBuyCarriage(offer.Type, offer.Price, out bool autoMerged, out var spec))
         {
             offer.Sold = true;
+            int targetIdx = _convoy.Units.Count - 1;
+
+            // If player dragged supply bay onto a specific gantry bay, place it right there!
+            if (!autoMerged && preferredInsertIndex > 0 && preferredInsertIndex < _convoy.Units.Count)
+            {
+                if (_convoy.TryMoveCarriageTo(targetIdx, preferredInsertIndex))
+                {
+                    targetIdx = preferredInsertIndex;
+                }
+            }
+            else if (autoMerged)
+            {
+                // Locate the upgraded anchor unit for fusion spark landing
+                for (int i = 1; i < _convoy.Units.Count; i++)
+                {
+                    if (_convoy.Units[i].CarriageType == offer.Type && _convoy.Units[i].Tier >= 2)
+                    {
+                        targetIdx = i;
+                        break;
+                    }
+                }
+            }
+
+            _shopUi.Refresh(_currentWave, _shopModel, _convoy);
+
             if (autoMerged && spec != null)
             {
-                _sfx.PlayMergeFanfare();
-                _shopUi.ShowToast($"✨ 满编直合成功！升级为 {spec.DisplayName} ({CarriageCatalog.GetTierStars(spec.Tier)})！",
-                    new Color(1.0f, 0.88f, 0.34f));
+                _sfx.PlayFusionWeld();
+                _shopUi.PlayBuyDockFx(targetIdx, autoMerged: true, preSources);
+                _shopUi.ShowToast($"满编直合完成：聚变为 {spec.DisplayName} (T{spec.Tier})！",
+                    WastelandTheme.FusionGold, LedState.Gold);
             }
             else if (spec != null)
             {
-                _sfx.PlayUiClick();
-                _shopUi.ShowToast($"已购买 {spec.DisplayName}（-⚙ {offer.Price}）", new Color(0.62f, 0.96f, 0.68f));
+                _sfx.PlayDockLatch();
+                _shopUi.PlayBuyDockFx(targetIdx, autoMerged: false);
+                _shopUi.ShowToast($"已接入 {spec.DisplayName} 至 #{targetIdx + 1} 舱位（-{offer.Price} 废铁）",
+                    WastelandTheme.IonBright, LedState.Ion);
             }
-            _shopUi.Refresh(_currentWave, _shopModel, _convoy);
         }
         else
         {
-            _shopUi.ShowToast("废铁不足或车厢编队已满！", new Color(1.0f, 0.48f, 0.38f));
+            _sfx.PlayErrorBuzz();
+            _shopUi.ShowToast("废铁不足或车队龙门轨已满载（可凑 3 节聚变腾槽）！", WastelandTheme.AlertSoft, LedState.Crimson);
         }
     }
 
     private void HandleShopSell(int unitIndex)
     {
+        Vector2 burstPos = _shopUi.GetGantrySlotCenter(unitIndex);
         if (_convoy.TrySellCarriage(unitIndex, out int refund, out string soldName))
         {
-            _sfx.PlayUiClick();
-            _shopUi.ShowToast($"已出售 {soldName}，返还 +⚙ {refund} 废铁", new Color(1.0f, 0.84f, 0.40f));
+            _sfx.PlayDismantle();
             _shopUi.Refresh(_currentWave, _shopModel, _convoy);
+            _shopUi.PlayDismantleFx(burstPos);
+            _shopUi.ShowToast($"已拆解回收 {soldName}，返还 +{refund} 废铁", WastelandTheme.EmberBright, LedState.Ember);
         }
     }
 
@@ -363,35 +415,64 @@ public partial class GameRoot : Node2D
         if (_shopModel.TryReroll(ref scrap))
         {
             _convoy.Scrap = scrap;
-            _sfx.PlayUiClick();
-            _shopUi.ShowToast($"已刷新车厢货架（-⚙ {cost}）", new Color(0.64f, 0.88f, 1.0f));
+            _sfx.PlayConveyorReroll();
             _shopUi.Refresh(_currentWave, _shopModel, _convoy);
+            _shopUi.PlayRerollFx();
+            _shopUi.ShowToast($"补给传送带已刷新（-{cost} 废铁）", WastelandTheme.IonBright, LedState.Ion);
         }
         else
         {
-            _shopUi.ShowToast($"废铁不足，刷新需要 ⚙ {cost}", new Color(1.0f, 0.48f, 0.38f));
+            _sfx.PlayErrorBuzz();
+            _shopUi.ShowToast($"废铁不足，刷新补给需要 {cost} 废铁", WastelandTheme.AlertSoft, LedState.Crimson);
         }
     }
 
     private void HandleShopReorder(int unitIndex, int delta)
     {
+        int targetIdx = unitIndex + delta;
         if (_convoy.TryMoveCarriage(unitIndex, delta))
         {
-            _sfx.PlayUiClick();
-            _shopUi.ShowToast("已调整车厢顺位，邻位光环实时生效", new Color(0.68f, 0.92f, 1.0f));
+            _sfx.PlayRailSlide();
             _shopUi.Refresh(_currentWave, _shopModel, _convoy);
+            _shopUi.PlayReorderFx(targetIdx);
+            _shopUi.ShowToast($"模块已移至 #{targetIdx + 1} 舱位，邻位能源管线已重算", WastelandTheme.AuraMint, LedState.Mint);
+        }
+    }
+
+    private void HandleShopReorderTo(int fromIndex, int toIndex)
+    {
+        if (_convoy.TryMoveCarriageTo(fromIndex, toIndex))
+        {
+            _sfx.PlayDockLatch();
+            _shopUi.Refresh(_currentWave, _shopModel, _convoy);
+            _shopUi.PlayReorderFx(toIndex);
+            _shopUi.ShowToast($"龙门拖拽锁止至 #{toIndex + 1} 舱位，光环链路已更新", WastelandTheme.AuraMint, LedState.Mint);
         }
     }
 
     private void HandleShopMerge(CarriageType type, int fromTier)
     {
+        var sourceCenters = _shopUi.CaptureUnitCenters(type, fromTier);
+        int anchorIdx = -1;
+        for (int i = 1; i < _convoy.Units.Count; i++)
+        {
+            if (_convoy.Units[i].CarriageType == type && _convoy.Units[i].Tier == fromTier)
+            {
+                anchorIdx = i;
+                break;
+            }
+        }
+
         if (_convoy.TryMergeCarriages(type, fromTier, out var upgraded) && upgraded != null)
         {
-            _sfx.PlayMergeFanfare();
-            string stars = CarriageCatalog.GetTierStars(upgraded.Tier);
-            _shopUi.ShowToast($"✨ 三合一升级成功！合成 {upgraded.DisplayName} {stars}（腾出 2 个车位）！",
-                new Color(1.0f, 0.88f, 0.30f));
+            _sfx.PlayFusionWeld();
             _shopUi.Refresh(_currentWave, _shopModel, _convoy);
+            if (anchorIdx > 0)
+            {
+                _shopUi.PlayFusionFx(sourceCenters, anchorIdx);
+            }
+            _shopUi.ShowToast($"三合一聚变完成：{upgraded.DisplayName} (T{upgraded.Tier}) 已锁止并腾出 2 舱位！",
+                WastelandTheme.FusionGold, LedState.Gold);
         }
     }
 

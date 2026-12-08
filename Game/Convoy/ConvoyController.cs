@@ -318,10 +318,18 @@ public sealed class ConvoyController
     public bool TryMoveCarriage(int unitIndex, int delta)
     {
         int targetIndex = unitIndex + delta;
-        if (unitIndex <= 0 || unitIndex >= Units.Count) return false;
-        if (targetIndex <= 0 || targetIndex >= Units.Count) return false;
+        return TryMoveCarriageTo(unitIndex, targetIndex);
+    }
 
-        (Units[unitIndex], Units[targetIndex]) = (Units[targetIndex], Units[unitIndex]);
+    public bool TryMoveCarriageTo(int fromIndex, int toIndex)
+    {
+        if (fromIndex <= 0 || fromIndex >= Units.Count) return false;
+        if (toIndex <= 0 || toIndex >= Units.Count) return false;
+        if (fromIndex == toIndex) return false;
+
+        var moving = Units[fromIndex];
+        Units.RemoveAt(fromIndex);
+        Units.Insert(toIndex, moving);
         RecalculateSpacingTargets(snapDistances: true);
         RecalculateSupportAuras();
         return true;

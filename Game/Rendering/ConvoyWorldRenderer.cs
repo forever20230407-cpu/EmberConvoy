@@ -250,9 +250,13 @@ public partial class ConvoyWorldRenderer : Node2D
 
     private void DrawAuraTether(Vector2 a, Vector2 b, Color col)
     {
-        DrawLine(a, b, col, 2.4f);
-        float t = (_time * 1.8f) % 1f;
-        DrawCircle(a.Lerp(b, t), 2.8f, new Color(col.R, col.G, col.B, 0.90f));
+        Color mintGlow = Color.FromHtml("#42F5B8");
+        mintGlow.A = 0.52f;
+        DrawLine(a, b, mintGlow, 3.2f);
+        DrawLine(a, b, new Color(0.85f, 1.0f, 0.95f, 0.78f), 1.2f);
+        float t = (_time * 1.9f) % 1f;
+        Vector2 p = a.Lerp(b, t);
+        DrawRect(new Rect2(p - new Vector2(2f, 2f), new Vector2(4f, 4f)), new Color(1f, 1f, 1f, 0.96f));
     }
 
     private void DrawShadows()

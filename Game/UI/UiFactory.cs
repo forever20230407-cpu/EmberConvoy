@@ -3,93 +3,77 @@ using Godot;
 namespace ConvoyArena.UI;
 
 /// <summary>
-/// Shared UI styling and Chinese-ready SystemFont factory.
+/// Shared UI facade bundling WastelandTheme, UiAtlas, and UiFxOverlay references
+/// so all overlays share one cohesive Wasteland Modularism design system.
+/// </summary>
+public sealed class UiSystemContext
+{
+    public WastelandTheme Theme { get; }
+    public UiAtlas Atlas { get; }
+    public UiFxOverlay Fx { get; }
+
+    public UiSystemContext(WastelandTheme theme, UiAtlas atlas, UiFxOverlay fx)
+    {
+        Theme = theme;
+        Atlas = atlas;
+        Fx = fx;
+    }
+}
+
+/// <summary>
+/// Legacy-compatible helper utilities for creating hardware badges, keycaps, and pixel separators.
 /// </summary>
 public static class UiFactory
 {
-    public static Font CreateChineseFont()
+    public static Control CreateKeycapHint(WastelandTheme theme, string keyText, string actionText)
     {
-        return new SystemFont
+        var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        row.AddThemeConstantOverride("separation", 5);
+
+        var cap = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        cap.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            FontNames = new[] { "Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "Segoe UI" },
-            Antialiasing = TextServer.FontAntialiasing.Gray,
-            SubpixelPositioning = TextServer.SubpixelPositioning.Auto
+            BgColor = WastelandTheme.ArmorPlate,
+            BorderColor = WastelandTheme.ArmorSpecular,
+            BorderWidthLeft = 2,
+            BorderWidthTop = 2,
+            BorderWidthRight = 2,
+            BorderWidthBottom = 3,
+            ContentMarginLeft = 6,
+            ContentMarginRight = 6,
+            ContentMarginTop = 2,
+            ContentMarginBottom = 2
+        });
+        cap.AddChild(theme.CreatePixelLabel(keyText, 11, WastelandTheme.EmberBright, HorizontalAlignment.Center, useNumeric: true));
+        row.AddChild(cap);
+
+        var lbl = theme.CreateBodyLabel(actionText, 12, WastelandTheme.TextSecondary);
+        lbl.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        row.AddChild(lbl);
+
+        return row;
+    }
+
+    public static ColorRect CreatePixelDivider(Color? color = null, float height = 2f)
+    {
+        return new ColorRect
+        {
+            Color = color ?? new Color(WastelandTheme.ArmorTrim.R, WastelandTheme.ArmorTrim.G, WastelandTheme.ArmorTrim.B, 0.72f),
+            CustomMinimumSize = new Vector2(0f, height),
+            MouseFilter = Control.MouseFilterEnum.Ignore
         };
     }
 
-    public static Theme CreateTheme(Font font, int defaultSize = 14)
+    public static TextureRect CreateHazardStrip(UiAtlas atlas, float height = 10f)
     {
-        return new Theme
+        return new TextureRect
         {
-            DefaultFont = font,
-            DefaultFontSize = defaultSize
+            Texture = atlas.Get("hazard_strip_tile"),
+            CustomMinimumSize = new Vector2(0f, height),
+            StretchMode = TextureRect.StretchModeEnum.Tile,
+            TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+            TextureRepeat = CanvasItem.TextureRepeatEnum.Enabled,
+            MouseFilter = Control.MouseFilterEnum.Ignore
         };
-    }
-
-    public static StyleBoxFlat MakeBox(
-        Color bg,
-        Color border,
-        int radius = 6,
-        int borderWidth = 1,
-        int padX = 10,
-        int padY = 8)
-    {
-        return new StyleBoxFlat
-        {
-            BgColor = bg,
-            BorderColor = border,
-            BorderWidthLeft = borderWidth,
-            BorderWidthRight = borderWidth,
-            BorderWidthTop = borderWidth,
-            BorderWidthBottom = borderWidth,
-            CornerRadiusTopLeft = radius,
-            CornerRadiusTopRight = radius,
-            CornerRadiusBottomLeft = radius,
-            CornerRadiusBottomRight = radius,
-            ContentMarginLeft = padX,
-            ContentMarginRight = padX,
-            ContentMarginTop = padY,
-            ContentMarginBottom = padY
-        };
-    }
-
-    public static PanelContainer CreatePanel(
-        Color bg,
-        Color border,
-        int radius = 6,
-        int borderWidth = 1,
-        int padX = 10,
-        int padY = 8)
-    {
-        var panel = new PanelContainer();
-        panel.AddThemeStyleboxOverride("panel", MakeBox(bg, border, radius, borderWidth, padX, padY));
-        return panel;
-    }
-
-    public static Button CreateStyledButton(
-        string text,
-        Color bg,
-        Color border,
-        Color textColor,
-        int fontSize = 13,
-        int padX = 10,
-        int padY = 6)
-    {
-        var btn = new Button
-        {
-            Text = text,
-            FocusMode = Control.FocusModeEnum.None
-        };
-        btn.AddThemeFontSizeOverride("font_size", fontSize);
-        btn.AddThemeColorOverride("font_color", textColor);
-        btn.AddThemeColorOverride("font_hover_color", Colors.White);
-        btn.AddThemeColorOverride("font_pressed_color", textColor);
-        btn.AddThemeColorOverride("font_disabled_color", new Color(0.45f, 0.46f, 0.48f, 0.85f));
-
-        btn.AddThemeStyleboxOverride("normal", MakeBox(bg, border, 5, 1, padX, padY));
-        btn.AddThemeStyleboxOverride("hover", MakeBox(bg.Lightened(0.14f), border.Lightened(0.18f), 5, 1, padX, padY));
-        btn.AddThemeStyleboxOverride("pressed", MakeBox(bg.Darkened(0.14f), border, 5, 1, padX, padY));
-        btn.AddThemeStyleboxOverride("disabled", MakeBox(new Color(0.13f, 0.13f, 0.14f, 0.72f), new Color(0.28f, 0.28f, 0.30f, 0.55f), 5, 1, padX, padY));
-        return btn;
     }
 }

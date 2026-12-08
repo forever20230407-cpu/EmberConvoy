@@ -10,8 +10,8 @@ config_version=5
 
 [application]
 
-config/name="Convoy Arena"
-config/description="2D Top-Down Convoy Arena Survivor (Drive + 3-in-1 Carriage Merge Shop)"
+config/name="余烬车队 · Ember Convoy"
+config/description="2D Top-Down Wasteland Modularism Convoy Arena Survivor"
 run/main_scene="res://Scenes/Main.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 config/icon="res://icon.svg"

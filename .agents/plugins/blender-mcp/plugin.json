@@ -1,0 +1,6 @@
+{
+  "name": "blender-mcp",
+  "displayName": "Blender MCP",
+  "version": "1.0.0",
+  "description": "Project-scoped Blender MCP server integration for this Godot game workspace."
+}
