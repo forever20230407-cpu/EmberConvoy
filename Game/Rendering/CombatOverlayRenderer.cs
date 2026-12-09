@@ -8,12 +8,11 @@ using ConvoyArena.Enemies;
 
 namespace ConvoyArena.Rendering;
 
-/// <summary>
-/// Top-layer world renderer for projectiles, lasers, shockwaves, explosions,
-/// floating combat text, and vehicle/brute overhead HP & Shield bars.
-/// </summary>
 public partial class CombatOverlayRenderer : Node2D
 {
+    private static readonly Vector2[] TextOutline = { new(-24f, 1f), new(-24f, -1f), new(-25f, 0f), new(-23f, 0f) };
+    private static readonly Color FrameCol = new(0.035f, 0.043f, 0.055f, 0.92f), CavityCol = new(0.08f, 0.10f, 0.13f, 0.90f), TickCol = new(0.035f, 0.043f, 0.055f, 0.85f);
+
     private Font _font = null!;
     private IReadOnlyList<ConvoyUnit> _units = Array.Empty<ConvoyUnit>();
     private EnemyEntity[] _enemies = Array.Empty<EnemyEntity>();
@@ -21,33 +20,15 @@ public partial class CombatOverlayRenderer : Node2D
     private VisualEffectEntity[] _effects = Array.Empty<VisualEffectEntity>();
     private bool _showOverheadBars = true;
 
-    public void Initialize(Font? font)
-    {
-        _font = font ?? ThemeDB.FallbackFont;
-        ZIndex = 20;
-    }
+    public void Initialize(Font? font) { _font = font ?? ThemeDB.FallbackFont; ZIndex = 20; }
 
-    public void RenderFrame(
-        IReadOnlyList<ConvoyUnit> units,
-        EnemyEntity[] enemies,
-        ProjectileEntity[] projectiles,
-        VisualEffectEntity[] effects,
-        bool showOverheadBars = true)
+    public void RenderFrame(IReadOnlyList<ConvoyUnit> units, EnemyEntity[] enemies, ProjectileEntity[] projectiles, VisualEffectEntity[] effects, bool showBars = true)
     {
-        _units = units;
-        _enemies = enemies;
-        _projectiles = projectiles;
-        _effects = effects;
-        _showOverheadBars = showOverheadBars;
+        _units = units; _enemies = enemies; _projectiles = projectiles; _effects = effects; _showOverheadBars = showBars;
         QueueRedraw();
     }
 
-    public override void _Draw()
-    {
-        DrawProjectiles();
-        DrawEffects();
-        if (_showOverheadBars) DrawOverheadBars();
-    }
+    public override void _Draw() { DrawProjectiles(); DrawEffects(); if (_showOverheadBars) DrawOverheadBars(); }
 
     private void DrawProjectiles()
     {
@@ -55,50 +36,26 @@ public partial class CombatOverlayRenderer : Node2D
         {
             var p = _projectiles[i];
             if (!p.Active) continue;
-
-            Vector2 velDir = p.Velocity.LengthSquared() > 1f ? p.Velocity.Normalized() : Vector2.Right;
-
+            Vector2 dir = p.Velocity.LengthSquared() > 1f ? p.Velocity.Normalized() : Vector2.Right;
+            float f = Mathf.Clamp(p.Life / Mathf.Max(0.01f, p.MaxLife), 0f, 1f);
             switch (p.Kind)
             {
                 case ProjectileKind.AcidGlob:
-                {
-                    float frac = Mathf.Clamp(p.Life / Mathf.Max(0.01f, p.MaxLife), 0f, 1f);
-                    float arcLift = Mathf.Sin(frac * Mathf.Pi) * 34f;
-                    Vector2 drawPos = p.Position + new Vector2(0f, -arcLift);
-                    DrawCircle(p.TargetPos, 8f + frac * 14f, new Color(0.50f, 1.0f, 0.24f, 0.14f + frac * 0.20f));
-                    DrawCircle(drawPos, p.Radius + 1.5f, new Color(0.32f, 0.72f, 0.14f, 0.85f));
-                    DrawCircle(drawPos, p.Radius * 0.65f, p.Color);
-                    break;
-                }
-
+                    Vector2 ap = p.Position + new Vector2(0f, -Mathf.Sin(f * Mathf.Pi) * 34f);
+                    DrawCircle(p.TargetPos, 8f + f * 14f, new(0.50f, 1f, 0.24f, 0.14f + f * 0.20f));
+                    DrawCircle(ap, p.Radius + 1.5f, new(0.32f, 0.72f, 0.14f, 0.85f));
+                    DrawCircle(ap, p.Radius * 0.65f, p.Color); break;
                 case ProjectileKind.MortarShell:
-                {
-                    float frac = Mathf.Clamp(p.Life / Mathf.Max(0.01f, p.MaxLife), 0f, 1f);
-                    float arcLift = Mathf.Sin(frac * Mathf.Pi) * 46f;
-                    Vector2 drawPos = p.Position + new Vector2(0f, -arcLift);
-                    DrawArc(p.TargetPos, p.SplashRadius * (0.25f + frac * 0.75f), 0f, Mathf.Tau, 24,
-                        new Color(1.0f, 0.56f, 0.20f, 0.52f), 1.8f);
-                    DrawCircle(drawPos, p.Radius, p.Color);
-                    DrawCircle(drawPos, p.Radius * 0.45f, Colors.White);
-                    break;
-                }
-
+                    Vector2 mp = p.Position + new Vector2(0f, -Mathf.Sin(f * Mathf.Pi) * 46f);
+                    DrawArc(p.TargetPos, p.SplashRadius * (0.25f + f * 0.75f), 0f, Mathf.Tau, 24, new(1f, 0.56f, 0.20f, 0.52f), 1.8f);
+                    DrawCircle(mp, p.Radius, p.Color); DrawCircle(mp, p.Radius * 0.45f, Colors.White); break;
                 case ProjectileKind.Missile:
-                {
-                    Vector2 tail = p.Position - velDir * 11f;
-                    DrawLine(tail, p.Position, new Color(1.0f, 0.62f, 0.22f, 0.85f), 3.2f);
-                    DrawCircle(p.Position, p.Radius * 0.75f, Colors.White);
-                    break;
-                }
-
+                    DrawLine(p.Position - dir * 11f, p.Position, new(1f, 0.62f, 0.22f, 0.85f), 3.2f);
+                    DrawCircle(p.Position, p.Radius * 0.75f, Colors.White); break;
                 default:
-                {
-                    Vector2 tail = p.Position - velDir * 9f;
-                    DrawLine(tail, p.Position, new Color(p.Color.R, p.Color.G, p.Color.B, 0.48f), p.Radius * 1.4f);
-                    DrawLine(p.Position - velDir * 4f, p.Position, p.Color, p.Radius * 0.95f);
-                    DrawCircle(p.Position, p.Radius * 0.55f, Colors.White);
-                    break;
-                }
+                    DrawLine(p.Position - dir * 9f, p.Position, new(p.Color.R, p.Color.G, p.Color.B, 0.48f), p.Radius * 1.4f);
+                    DrawLine(p.Position - dir * 4f, p.Position, p.Color, p.Radius * 0.95f);
+                    DrawCircle(p.Position, p.Radius * 0.55f, Colors.White); break;
             }
         }
     }
@@ -109,129 +66,61 @@ public partial class CombatOverlayRenderer : Node2D
         {
             var fx = _effects[i];
             if (!fx.Active) continue;
-
-            float t = Mathf.Clamp(fx.Age / Mathf.Max(0.01f, fx.Duration), 0f, 1f);
-            float alpha = 1f - t;
-
+            float t = Mathf.Clamp(fx.Age / Mathf.Max(0.01f, fx.Duration), 0f, 1f), alpha = 1f - t;
+            Color col = fx.Color;
             switch (fx.Kind)
             {
                 case EffectKind.Ring:
-                {
-                    float r = Mathf.Lerp(fx.StartRadius, fx.EndRadius, 1f - (1f - t) * (1f - t));
-                    Color col = fx.Color;
-                    col.A *= alpha;
-                    DrawArc(fx.StartPos, r, 0f, Mathf.Tau, 32, col, Mathf.Max(1f, fx.Width * (1f - t * 0.5f)));
-                    break;
-                }
-
+                    col.A *= alpha; DrawArc(fx.StartPos, Mathf.Lerp(fx.StartRadius, fx.EndRadius, 1f - alpha * alpha), 0f, Mathf.Tau, 32, col, Mathf.Max(1f, fx.Width * (1f - t * 0.5f))); break;
                 case EffectKind.Beam:
-                {
-                    Color outer = fx.Color;
-                    outer.A *= alpha;
-                    DrawLine(fx.StartPos, fx.EndPos, outer, fx.Width * (1f - t * 0.4f));
-                    DrawLine(fx.StartPos, fx.EndPos, new Color(1f, 1f, 1f, alpha * 0.85f), Mathf.Max(1f, fx.Width * 0.42f));
-                    break;
-                }
-
+                    col.A *= alpha; DrawLine(fx.StartPos, fx.EndPos, col, fx.Width * (1f - t * 0.4f));
+                    DrawLine(fx.StartPos, fx.EndPos, new(1f, 1f, 1f, alpha * 0.85f), Mathf.Max(1f, fx.Width * 0.42f)); break;
                 case EffectKind.Explosion:
-                {
-                    float r = Mathf.Lerp(fx.StartRadius, fx.EndRadius, t);
-                    Color outer = fx.Color;
-                    outer.A *= alpha * 0.55f;
-                    DrawCircle(fx.StartPos, r, outer);
-                    DrawCircle(fx.StartPos, r * 0.52f, new Color(1f, 0.96f, 0.78f, alpha * 0.72f));
-                    break;
-                }
-
+                    float r = Mathf.Lerp(fx.StartRadius, fx.EndRadius, t); col.A *= alpha * 0.55f;
+                    DrawCircle(fx.StartPos, r, col); DrawCircle(fx.StartPos, r * 0.52f, new(1f, 0.96f, 0.78f, alpha * 0.72f)); break;
                 case EffectKind.MuzzleFlash:
-                    DrawCircle(fx.StartPos, fx.StartRadius * (1f - t * 0.5f), new Color(1f, 0.95f, 0.75f, alpha));
-                    break;
-
+                    DrawCircle(fx.StartPos, fx.StartRadius * (1f - t * 0.5f), new(1f, 0.95f, 0.75f, alpha)); break;
                 case EffectKind.FloatingText:
-                {
-                    Vector2 pos = fx.StartPos.Lerp(fx.EndPos, t);
-                    Color col = fx.Color;
-                    col.A *= alpha;
-                    Color outlineCol = new(0.03f, 0.04f, 0.06f, alpha * 0.92f);
-                    DrawString(_font, pos + new Vector2(-24f, 1f), fx.Text, HorizontalAlignment.Center, 72f, 11, outlineCol);
-                    DrawString(_font, pos + new Vector2(-24f, -1f), fx.Text, HorizontalAlignment.Center, 72f, 11, outlineCol);
-                    DrawString(_font, pos + new Vector2(-25f, 0f), fx.Text, HorizontalAlignment.Center, 72f, 11, outlineCol);
-                    DrawString(_font, pos + new Vector2(-23f, 0f), fx.Text, HorizontalAlignment.Center, 72f, 11, outlineCol);
-                    DrawString(_font, pos + new Vector2(-24f, 0f), fx.Text, HorizontalAlignment.Center, 72f, 11, col);
-                    break;
-                }
+                    Vector2 pos = fx.StartPos.Lerp(fx.EndPos, t); col.A *= alpha;
+                    Color outline = new(0.03f, 0.04f, 0.06f, alpha * 0.92f);
+                    for (int k = 0; k < TextOutline.Length; k++) DrawString(_font, pos + TextOutline[k], fx.Text, HorizontalAlignment.Center, 72f, 11, outline);
+                    DrawString(_font, pos + new Vector2(-24f, 0f), fx.Text, HorizontalAlignment.Center, 72f, 11, col); break;
             }
         }
     }
 
     private void DrawOverheadBars()
     {
-        // Wasteland Modularism Segmented Armored HP & Ion Shield micro-bars
-        Color frameCol = new(0.035f, 0.043f, 0.055f, 0.92f);
-        Color cavityCol = new(0.08f, 0.10f, 0.13f, 0.90f);
-        Color tickCol = new(0.035f, 0.043f, 0.055f, 0.85f);
-
         for (int i = 0; i < _units.Count; i++)
         {
             var u = _units[i];
             if (!u.IsAlive) continue;
+            float w = u.IsMainTractor ? 36f : 26f + (u.Tier - 1) * 4f, hpR = Mathf.Clamp(u.Hp / Mathf.Max(1f, u.MaxHp), 0f, 1f);
+            float shR = u.MaxShield > 0f ? Mathf.Clamp(u.Shield / u.MaxShield, 0f, 1f) : 0f;
+            Vector2 o = u.Position + new Vector2(-w * 0.5f, -u.Spec.CollisionRadius - 15f - u.BounceZ);
 
-            float barW = u.IsMainTractor ? 36f : 26f + (u.Tier - 1) * 4f;
-            float hpRatio = Mathf.Clamp(u.Hp / Mathf.Max(1f, u.MaxHp), 0f, 1f);
-            float shRatio = u.MaxShield > 0f ? Mathf.Clamp(u.Shield / u.MaxShield, 0f, 1f) : 0f;
-
-            Vector2 origin = u.Position + new Vector2(-barW * 0.5f, -u.Spec.CollisionRadius - 15f - u.BounceZ);
-            // Outer steel frame + cavity
-            DrawRect(new Rect2(origin - new Vector2(1.5f, 1.5f), new Vector2(barW + 3f, 6.5f)), frameCol);
-            DrawRect(new Rect2(origin, new Vector2(barW, 3.5f)), cavityCol);
-
-            Color hpCol = u.IsMainTractor
-                ? Color.FromHtml("#FF8A2B")
-                : Color.FromHtml("#74E36B");
-            Color hpHi = u.IsMainTractor
-                ? Color.FromHtml("#FFC15E")
-                : Color.FromHtml("#B8FFAE");
-            if (hpRatio < 0.32f)
-            {
-                hpCol = Color.FromHtml("#FF3E36");
-                hpHi = Color.FromHtml("#FF9A92");
-            }
-
-            float fillW = barW * hpRatio;
-            if (fillW > 0.5f)
-            {
-                DrawRect(new Rect2(origin, new Vector2(fillW, 3.5f)), hpCol);
-                DrawRect(new Rect2(origin, new Vector2(fillW, 1.0f)), hpHi);
-            }
-
-            // Segmented module-chain cell dividers
+            DrawBar(o, w, 3.5f, hpR, Color.FromHtml(hpR < 0.32f ? "#FF3E36" : u.IsMainTractor ? "#FF8A2B" : "#74E36B"),
+                Color.FromHtml(hpR < 0.32f ? "#FF9A92" : u.IsMainTractor ? "#FFC15E" : "#B8FFAE"));
             int segs = u.IsMainTractor ? 6 : 4;
-            float step = barW / segs;
-            for (int s = 1; s < segs; s++)
+            for (int s = 1; s < segs; s++) DrawRect(new(o.X + s * (w / segs) - 0.5f, o.Y, 1f, 3.5f), TickCol);
+            if (shR > 0.01f)
             {
-                DrawRect(new Rect2(origin.X + s * step - 0.5f, origin.Y, 1.0f, 3.5f), tickCol);
-            }
-
-            // Ion Cyan shield sliver
-            if (shRatio > 0.01f)
-            {
-                DrawRect(new Rect2(origin + new Vector2(-1f, -3.2f), new Vector2(barW + 2f, 2.8f)), frameCol);
-                DrawRect(new Rect2(origin + new Vector2(0f, -2.5f), new Vector2(barW * shRatio, 1.8f)), Color.FromHtml("#2EE6FF"));
+                DrawRect(new(o + new Vector2(-1f, -3.2f), new(w + 2f, 2.8f)), FrameCol);
+                DrawRect(new(o + new Vector2(0f, -2.5f), new(w * shR, 1.8f)), Color.FromHtml("#2EE6FF"));
             }
         }
-
-        // Brute enemy armored HP bars
         for (int i = 0; i < _enemies.Length; i++)
         {
             var e = _enemies[i];
-            if (!e.Active || e.Kind != EnemyKind.Brute || e.Hp >= e.MaxHp * 0.99f) continue;
-
-            const float w = 26f;
-            float ratio = Mathf.Clamp(e.Hp / Mathf.Max(1f, e.MaxHp), 0f, 1f);
-            Vector2 pos = e.Position + new Vector2(-w * 0.5f, -e.Radius - 12f - e.JumpZ);
-            DrawRect(new Rect2(pos - new Vector2(1.5f, 1.5f), new Vector2(w + 3f, 5.5f)), frameCol);
-            DrawRect(new Rect2(pos, new Vector2(w, 2.5f)), cavityCol);
-            DrawRect(new Rect2(pos, new Vector2(w * ratio, 2.5f)), Color.FromHtml("#FF3E36"));
+            if (e.Active && e.Kind == EnemyKind.Brute && e.Hp < e.MaxHp * 0.99f)
+                DrawBar(e.Position + new Vector2(-13f, -e.Radius - 12f - e.JumpZ), 26f, 2.5f, Mathf.Clamp(e.Hp / Mathf.Max(1f, e.MaxHp), 0f, 1f), Color.FromHtml("#FF3E36"));
         }
+    }
+
+    private void DrawBar(Vector2 o, float w, float h, float r, Color fill, Color? hi = null)
+    {
+        DrawRect(new(o - new Vector2(1.5f, 1.5f), new(w + 3f, h + 3f)), FrameCol);
+        DrawRect(new(o, new(w, h)), CavityCol);
+        if (w * r > 0.5f) { DrawRect(new(o, new(w * r, h)), fill); if (hi.HasValue) DrawRect(new(o, new(w * r, 1f)), hi.Value); }
     }
 }

@@ -2,119 +2,23 @@ using System.Collections.Generic;
 
 namespace ConvoyArena.Data;
 
-public enum EnemyKind
-{
-    Walker = 0,
-    Runner = 1,
-    Brute = 2,
-    Boomer = 3,
-    Spitter = 4
-}
+public enum EnemyKind { Walker = 0, Runner = 1, Brute = 2, Boomer = 3, Spitter = 4 }
 
-public sealed class EnemySpec
-{
-    public EnemyKind Kind { get; init; }
-    public string AssetKey { get; init; } = "";
-    public string DisplayName { get; init; } = "";
-    public float MaxHp { get; init; }
-    public float Radius { get; init; }
-    public float MoveSpeed { get; init; }
-    public float SpeedJitter { get; init; }
-    public float ContactDamage { get; init; }
-    public float Mass { get; init; }
-    public int ScrapDrop { get; init; }
-    public float ScrapDropChance { get; init; } = 1f;
-    public float NitroOnKill { get; init; }
-    public float SpecialDamage { get; init; }
-    public float SpecialRadius { get; init; }
-    public float SpecialCooldown { get; init; }
-}
+public sealed record EnemySpec(
+    EnemyKind Kind, string AssetKey, string DisplayName,
+    float MaxHp, float Radius, float MoveSpeed, float SpeedJitter,
+    float ContactDamage, float Mass, int ScrapDrop, float ScrapDropChance, float NitroOnKill,
+    float SpecialDamage = 0f, float SpecialRadius = 0f, float SpecialCooldown = 0f);
 
 public static class EnemyCatalog
 {
     private static readonly Dictionary<EnemyKind, EnemySpec> Specs = new()
     {
-        [EnemyKind.Walker] = new()
-        {
-            Kind = EnemyKind.Walker,
-            AssetKey = "zombie_walker",
-            DisplayName = "普通行尸",
-            MaxHp = 28f,
-            Radius = 6.5f,
-            MoveSpeed = 54f,
-            SpeedJitter = 7f,
-            ContactDamage = 7f,
-            Mass = 0.70f,
-            ScrapDrop = 2,
-            ScrapDropChance = 0.55f,
-            NitroOnKill = 1.2f
-        },
-        [EnemyKind.Runner] = new()
-        {
-            Kind = EnemyKind.Runner,
-            AssetKey = "zombie_runner",
-            DisplayName = "疾奔感染者",
-            MaxHp = 22f,
-            Radius = 6.5f,
-            MoveSpeed = 98f,
-            SpeedJitter = 9f,
-            ContactDamage = 10f,
-            Mass = 0.65f,
-            ScrapDrop = 3,
-            ScrapDropChance = 0.65f,
-            NitroOnKill = 1.4f
-        },
-        [EnemyKind.Brute] = new()
-        {
-            Kind = EnemyKind.Brute,
-            AssetKey = "zombie_brute",
-            DisplayName = "重装暴君",
-            MaxHp = 210f,
-            Radius = 11.5f,
-            MoveSpeed = 46f,
-            SpeedJitter = 3f,
-            ContactDamage = 22f,
-            Mass = 2.40f,
-            ScrapDrop = 10,
-            ScrapDropChance = 1.0f,
-            NitroOnKill = 7.0f
-        },
-        [EnemyKind.Boomer] = new()
-        {
-            Kind = EnemyKind.Boomer,
-            AssetKey = "zombie_boomer",
-            DisplayName = "自爆油罐怪",
-            MaxHp = 44f,
-            Radius = 9.0f,
-            MoveSpeed = 50f,
-            SpeedJitter = 5f,
-            ContactDamage = 11f,
-            Mass = 0.95f,
-            ScrapDrop = 5,
-            ScrapDropChance = 1.0f,
-            NitroOnKill = 3.0f,
-            SpecialDamage = 20f,
-            SpecialRadius = 70f,
-            SpecialCooldown = 0.58f
-        },
-        [EnemyKind.Spitter] = new()
-        {
-            Kind = EnemyKind.Spitter,
-            AssetKey = "zombie_spitter",
-            DisplayName = "酸液喷吐怪",
-            MaxHp = 36f,
-            Radius = 7.5f,
-            MoveSpeed = 62f,
-            SpeedJitter = 5f,
-            ContactDamage = 6f,
-            Mass = 0.72f,
-            ScrapDrop = 4,
-            ScrapDropChance = 1.0f,
-            NitroOnKill = 1.8f,
-            SpecialDamage = 7f,
-            SpecialRadius = 40f,
-            SpecialCooldown = 6.2f
-        }
+        [EnemyKind.Walker]  = new(EnemyKind.Walker,  "zombie_walker",  "普通行尸",   28f,  6.5f, 54f, 7f,  7f, 0.70f,  2, 0.55f, 1.2f),
+        [EnemyKind.Runner]  = new(EnemyKind.Runner,  "zombie_runner",  "疾奔感染者", 22f,  6.5f, 98f, 9f, 10f, 0.65f,  3, 0.65f, 1.4f),
+        [EnemyKind.Brute]   = new(EnemyKind.Brute,   "zombie_brute",   "重装暴君",  210f, 11.5f, 46f, 3f, 22f, 2.40f, 10, 1.00f, 7.0f),
+        [EnemyKind.Boomer]  = new(EnemyKind.Boomer,  "zombie_boomer",  "自爆油罐怪", 44f,  9.0f, 50f, 5f, 11f, 0.95f,  5, 1.00f, 3.0f, 20f, 70f, 0.58f),
+        [EnemyKind.Spitter] = new(EnemyKind.Spitter, "zombie_spitter", "酸液喷吐怪", 36f,  7.5f, 62f, 5f,  6f, 0.72f,  4, 1.00f, 1.8f,  7f, 40f, 6.20f)
     };
 
     public static EnemySpec Get(EnemyKind kind) => Specs[kind];

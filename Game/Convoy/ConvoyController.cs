@@ -7,14 +7,6 @@ using ConvoyArena.Rendering;
 
 namespace ConvoyArena.Convoy;
 
-/// <summary>
-/// Manages the articulated convoy:
-/// - 1 Locked Main Tractor (#0) + up to 6 Trailer Carriages (#1..#6)
-/// - Snake-style WASD steering + Space Nitro + Drift Tail-Whip
-/// - Smooth square-arena wall deflection
-/// - Support neighbor auras & Engineer passive scrap/magnet
-/// - Shop operations: Buy, Sell, Reorder, and 3-in-1 Merge
-/// </summary>
 public sealed class ConvoyController
 {
     public List<ConvoyUnit> Units { get; } = new(8);
@@ -23,396 +15,222 @@ public sealed class ConvoyController
     public int Scrap { get; set; }
     public float NitroFuel { get; private set; } = 100f;
     public bool IsNitroActive { get; private set; }
-    public bool IsDrifting { get; private set; }
-    public float CurrentForwardSpeed { get; private set; }
     public Vector2 LeadVelocity { get; private set; }
 
     public ConvoyUnit? MainTractor => Units.Count > 0 ? Units[0] : null;
     public bool IsMainTractorAlive => Units.Count > 0 && Units[0].IsAlive;
     public int CarriageCount => Mathf.Max(0, Units.Count - 1);
     public Vector2 LeadPosition => Units.Count > 0 ? Units[0].Position : Vector2.Zero;
-    public float LeadAngle => Units.Count > 0 ? Units[0].Angle : -Mathf.Pi * 0.5f;
 
     private int _nextUnitId = 1;
-    private float _driftAngleDelta;
-    private float _trackEmitTimer;
+    private bool _drifting;
+    private float _forwardSpeed, _driftDelta, _trackTimer;
     private readonly Dictionary<int, (Vector2 Left, Vector2 Right)> _prevWheels = new();
 
     public event Action<Vector2, int>? OnEngineerScrapGenerated;
     public event Action<Vector2, UnitSpec>? OnUnitDisabled;
-    public event Action<Vector2, UnitSpec>? OnCarriageMerged;
 
     public void ResetNewRun()
     {
-        Units.Clear();
-        _prevWheels.Clear();
-        _nextUnitId = 1;
-        Scrap = GameConfig.StartingScrap;
-        NitroFuel = 100f;
-        IsNitroActive = false;
-        IsDrifting = false;
-        _driftAngleDelta = 0f;
-
-        float north = -Mathf.Pi * 0.5f;
-        var tractor = new ConvoyUnit(_nextUnitId++, CarriageCatalog.MainTractor, Vector2.Zero, north);
-        Units.Add(tractor);
-
+        Units.Clear(); _prevWheels.Clear(); _nextUnitId = 1; Scrap = GameConfig.StartingScrap;
+        Units.Add(new(_nextUnitId++, CarriageCatalog.MainTractor, Vector2.Zero, -Mathf.Pi * 0.5f));
         PrepareForWaveStart();
     }
 
-    /// <summary>
-    /// Restores full HP/Shield on the Main Tractor and all owned Carriages,
-    /// and lines up the entire convoy cleanly at arena center facing north.
-    /// </summary>
     public void PrepareForWaveStart()
     {
-        _prevWheels.Clear();
-        NitroFuel = 100f;
-        IsNitroActive = false;
-        IsDrifting = false;
-        _driftAngleDelta = 0f;
-        CurrentForwardSpeed = GameConfig.BaseCruiseSpeed;
-
+        _prevWheels.Clear(); NitroFuel = 100f; IsNitroActive = _drifting = false; _driftDelta = 0f;
+        _forwardSpeed = GameConfig.BaseCruiseSpeed;
         float north = -Mathf.Pi * 0.5f;
-        Vector2 startPos = Vector2.Zero;
-        Vector2 northDir = Vector2.FromAngle(north);
-        LeadVelocity = northDir * CurrentForwardSpeed;
-
-        Trail.Reset(startPos, north, 520f);
-        RecalculateSpacingTargets(snapDistances: true);
-
-        for (int i = 0; i < Units.Count; i++)
+        Vector2 dir = Vector2.FromAngle(north);
+        LeadVelocity = dir * _forwardSpeed;
+        Trail.Reset(Vector2.Zero, north, 520f);
+        RecalculateSpacingTargets(true);
+        foreach (var u in Units)
         {
-            var u = Units[i];
-            u.RestoreForNextWave();
-            u.Angle = north;
-            u.TurretAngle = north;
-            u.Position = startPos - northDir * u.CurrentTrailDist;
-            u.Velocity = LeadVelocity;
-            u.ActualSpeed = CurrentForwardSpeed;
+            u.RestoreForNextWave(); u.Angle = u.TurretAngle = north;
+            u.Position = -dir * u.CurrentTrailDist; u.Velocity = LeadVelocity; u.ActualSpeed = _forwardSpeed;
         }
-
         RecalculateSupportAuras();
     }
 
     public void Update(Vector2 moveInput, bool nitroHeld, ArenaBounds arena, GroundDecalLayer decals, float dt)
     {
-        if (!IsMainTractorAlive)
-        {
-            CurrentForwardSpeed = 0f;
-            LeadVelocity = Vector2.Zero;
-            IsNitroActive = false;
-            IsDrifting = false;
-            return;
-        }
+        if (!IsMainTractorAlive) { _forwardSpeed = 0f; LeadVelocity = Vector2.Zero; IsNitroActive = _drifting = false; return; }
 
-        // 1. Nitro fuel & boost
-        if (nitroHeld && NitroFuel > 1f)
-        {
-            IsNitroActive = true;
-            NitroFuel = Mathf.Max(0f, NitroFuel - GameConfig.NitroBurnPerSec * dt);
-        }
-        else
-        {
-            IsNitroActive = false;
-            NitroFuel = Mathf.Min(100f, NitroFuel + GameConfig.NitroRegenPerSec * dt);
-        }
+        IsNitroActive = nitroHeld && NitroFuel > 1f;
+        NitroFuel = Mathf.Clamp(NitroFuel + (IsNitroActive ? -GameConfig.NitroBurnPerSec : GameConfig.NitroRegenPerSec) * dt, 0f, 100f);
 
-        // 2. Lead tractor steering & movement
         var lead = Units[0];
-        float turnRate = IsNitroActive ? GameConfig.NitroTurnRate : GameConfig.BaseTurnRate;
-        _driftAngleDelta = 0f;
-
+        float turn = IsNitroActive ? GameConfig.NitroTurnRate : GameConfig.BaseTurnRate;
+        _driftDelta = 0f;
         if (moveInput.LengthSquared() > 0.04f)
         {
             float diff = Mathf.Wrap(moveInput.Angle() - lead.Angle, -Mathf.Pi, Mathf.Pi);
-            float step = Mathf.Clamp(diff, -turnRate * dt, turnRate * dt);
-            lead.Angle = Mathf.Wrap(lead.Angle + step, -Mathf.Pi, Mathf.Pi);
-            _driftAngleDelta = diff;
+            lead.Angle = Mathf.Wrap(lead.Angle + Mathf.Clamp(diff, -turn * dt, turn * dt), -Mathf.Pi, Mathf.Pi);
+            _driftDelta = diff;
         }
 
-        IsDrifting = Mathf.Abs(_driftAngleDelta) > 0.58f;
-        if (IsDrifting)
-        {
-            NitroFuel = Mathf.Min(100f, NitroFuel + GameConfig.DriftNitroGainPerSec * dt);
-        }
+        _drifting = Mathf.Abs(_driftDelta) > 0.58f;
+        if (_drifting) NitroFuel = Mathf.Min(100f, NitroFuel + GameConfig.DriftNitroGainPerSec * dt);
 
-        CurrentForwardSpeed = GameConfig.BaseCruiseSpeed * (IsNitroActive ? GameConfig.NitroSpeedMul : 1f);
-        LeadVelocity = Vector2.FromAngle(lead.Angle) * CurrentForwardSpeed;
+        _forwardSpeed = GameConfig.BaseCruiseSpeed * (IsNitroActive ? GameConfig.NitroSpeedMul : 1f);
+        LeadVelocity = Vector2.FromAngle(lead.Angle) * _forwardSpeed;
         lead.Position += LeadVelocity * dt;
 
-        // 3. Smooth sliding deflection along the 4 square arena walls
-        float leadMargin = lead.Spec.CollisionRadius + 4f;
-        if (arena.TryResolveWallHit(lead.Position, leadMargin, out var clampedPos, out var wallNormal, out _))
+        if (arena.TryResolveWallHit(lead.Position, lead.Spec.CollisionRadius + 4f, out var clamped, out var n))
         {
-            lead.Position = clampedPos;
-            float inward = -LeadVelocity.Dot(wallNormal);
-            if (inward > 0.01f)
+            lead.Position = clamped;
+            if (-LeadVelocity.Dot(n) > 0.01f)
             {
-                Vector2 tangentA = new(-wallNormal.Y, wallNormal.X);
-                Vector2 tangentB = -tangentA;
-
-                // Prefer tangent aligned with player steer input, or else current velocity
-                Vector2 refDir = moveInput.LengthSquared() > 0.04f ? moveInput.Normalized() : LeadVelocity.Normalized();
-                Vector2 chosen = refDir.Dot(tangentA) >= refDir.Dot(tangentB) ? tangentA : tangentB;
-
-                lead.Angle = chosen.Angle();
-                LeadVelocity = chosen * CurrentForwardSpeed;
+                Vector2 tA = new(-n.Y, n.X), refDir = moveInput.LengthSquared() > 0.04f ? moveInput.Normalized() : LeadVelocity.Normalized();
+                Vector2 chosen = refDir.Dot(tA) >= refDir.Dot(-tA) ? tA : -tA;
+                lead.Angle = chosen.Angle(); LeadVelocity = chosen * _forwardSpeed;
             }
         }
 
         Trail.Record(lead.Position, lead.Angle);
-        lead.CurrentTrailDist = 0f;
-        lead.TargetTrailDist = 0f;
-        lead.Velocity = LeadVelocity;
-        lead.ActualSpeed = CurrentForwardSpeed;
-        lead.LateralWhipSpeed = 0f;
-        lead.HitchAngle = 0f;
-        lead.IsWhipCrushing = false;
-        lead.WhipOffset = 0f;
+        lead.CurrentTrailDist = lead.TargetTrailDist = lead.LateralWhipSpeed = lead.WhipOffset = 0f;
+        lead.Velocity = LeadVelocity; lead.ActualSpeed = _forwardSpeed; lead.IsWhipCrushing = false;
 
-        // 4. Articulated trail following + tail-whip swing for alive carriages
-        RecalculateSpacingTargets(snapDistances: false);
+        RecalculateSpacingTargets(false);
         FollowLeadTrail(lead, arena, dt);
-
-        // 5. Support neighbor auras & per-unit timers/passives
         RecalculateSupportAuras();
         UpdateUnitTimersAndPassives(dt);
-
-        // 6. Emit twin tire tracks & drift skidmarks
         EmitTireTracks(decals, dt);
     }
 
-    public void AddNitro(float amount)
+    public void AddNitro(float amount) => NitroFuel = Mathf.Clamp(NitroFuel + amount, 0f, 100f);
+
+    public ConvoyUnit? FindNearestAlive(Vector2 pos, out float bestD2)
     {
-        NitroFuel = Mathf.Clamp(NitroFuel + amount, 0f, 100f);
+        ConvoyUnit? best = null; bestD2 = float.MaxValue;
+        for (int i = 0; i < Units.Count; i++)
+        {
+            if (!Units[i].IsAlive) continue;
+            float d2 = pos.DistanceSquaredTo(Units[i].Position);
+            if (d2 < bestD2) { bestD2 = d2; best = Units[i]; }
+        }
+        return best;
+    }
+
+    public static ConvoyUnit? FindAdjacentAlive(IReadOnlyList<ConvoyUnit> units, int index, int dir)
+    {
+        for (int i = index + dir; i >= 0 && i < units.Count; i += dir) if (units[i].IsAlive) return units[i];
+        return null;
     }
 
     public Vector2 GetConvoyCentroid()
     {
-        Vector2 sum = Vector2.Zero;
-        int alive = 0;
-        for (int i = 0; i < Units.Count; i++)
-        {
-            if (!Units[i].IsAlive) continue;
-            sum += Units[i].Position;
-            alive++;
-        }
+        Vector2 sum = Vector2.Zero; int alive = 0;
+        for (int i = 0; i < Units.Count; i++) if (Units[i].IsAlive) { sum += Units[i].Position; alive++; }
         return alive > 0 ? sum / alive : Vector2.Zero;
     }
 
     public int GetHighestTier()
     {
-        int maxTier = 1;
-        for (int i = 0; i < Units.Count; i++)
-        {
-            if (Units[i].Tier > maxTier) maxTier = Units[i].Tier;
-        }
-        return maxTier;
+        int max = 1;
+        for (int i = 0; i < Units.Count; i++) if (Units[i].Tier > max) max = Units[i].Tier;
+        return max;
     }
 
     public float GetTotalMagnetRadius()
     {
         float r = GameConfig.BaseMagnetRadius;
-        for (int i = 0; i < Units.Count; i++)
-        {
-            if (Units[i].IsAlive)
-            {
-                r += Units[i].Spec.MagnetBonus;
-            }
-        }
+        for (int i = 0; i < Units.Count; i++) if (Units[i].IsAlive) r += Units[i].Spec.MagnetBonus;
         return Mathf.Min(r, 520f);
     }
 
-    public void NotifyPotentialUnitDeaths(bool[] wasAliveSnapshot)
+    public void NotifyPotentialUnitDeaths(bool[] wasAlive)
     {
-        for (int i = 0; i < Units.Count && i < wasAliveSnapshot.Length; i++)
-        {
-            if (wasAliveSnapshot[i] && !Units[i].IsAlive)
-            {
-                OnUnitDisabled?.Invoke(Units[i].Position, Units[i].Spec);
-            }
-        }
+        for (int i = 0; i < Units.Count && i < wasAlive.Length; i++)
+            if (wasAlive[i] && !Units[i].IsAlive) OnUnitDisabled?.Invoke(Units[i].Position, Units[i].Spec);
     }
-
-    // =========================================================================
-    // SHOP OPERATIONS: BUY / SELL / REORDER / 3-IN-1 MERGE
-    // =========================================================================
 
     public int CountCarriages(CarriageType type, int tier)
     {
-        int count = 0;
-        for (int i = 1; i < Units.Count; i++)
-        {
-            if (Units[i].CarriageType == type && Units[i].Tier == tier)
-            {
-                count++;
-            }
-        }
-        return count;
+        int c = 0;
+        for (int i = 1; i < Units.Count; i++) if (Units[i].CarriageType == type && Units[i].Tier == tier) c++;
+        return c;
     }
 
-    public bool CanBuyCarriage(CarriageType type, int price, out bool willAutoMergeOnFull)
+    public bool CanBuyCarriage(CarriageType type, int price, out bool autoMerge)
     {
-        willAutoMergeOnFull = false;
+        autoMerge = false;
         if (Scrap < price) return false;
         if (CarriageCount < GameConfig.MaxCarriages) return true;
-
-        // Quality-of-life: if fleet is full (6/6) but player owns 2 copies of T1, allow buying 3rd to merge immediately!
-        if (CountCarriages(type, 1) >= 2)
-        {
-            willAutoMergeOnFull = true;
-            return true;
-        }
-        return false;
+        return autoMerge = CountCarriages(type, 1) >= 2;
     }
 
     public bool TryBuyCarriage(CarriageType type, int price, out bool autoMerged, out UnitSpec? resultSpec)
     {
-        autoMerged = false;
-        resultSpec = null;
+        autoMerged = false; resultSpec = null;
         if (!CanBuyCarriage(type, price, out bool fullMerge)) return false;
-
         Scrap -= price;
-
-        var spec = CarriageCatalog.GetCarriage(type, 1);
-        var tail = Units[^1];
-        Vector2 spawnPos = tail.Position - Vector2.FromAngle(tail.Angle) * 32f;
-        var unit = new ConvoyUnit(_nextUnitId++, spec, spawnPos, tail.Angle);
-        Units.Add(unit);
+        var spec = CarriageCatalog.GetCarriage(type, 1); var tail = Units[^1];
+        Units.Add(new(_nextUnitId++, spec, tail.Position - Vector2.FromAngle(tail.Angle) * 32f, tail.Angle));
         resultSpec = spec;
-
-        if (fullMerge)
-        {
-            if (TryMergeCarriages(type, 1, out var upgraded))
-            {
-                autoMerged = true;
-                resultSpec = upgraded;
-            }
-        }
-
-        RecalculateSpacingTargets(snapDistances: true);
-        RecalculateSupportAuras();
+        if (fullMerge && TryMergeCarriages(type, 1, out var up)) { autoMerged = true; resultSpec = up; }
+        RefreshFormation();
         return true;
     }
 
-    public bool TrySellCarriage(int unitIndex, out int refund, out string soldName)
+    public bool TrySellCarriage(int idx, out int refund, out string soldName)
     {
-        refund = 0;
-        soldName = "";
-        if (unitIndex <= 0 || unitIndex >= Units.Count) return false;
-
-        var unit = Units[unitIndex];
-        refund = unit.Spec.SellPrice;
-        soldName = $"{unit.Spec.DisplayName} {CarriageCatalog.GetTierStars(unit.Tier)}";
-
-        Units.RemoveAt(unitIndex);
-        _prevWheels.Remove(unit.Id);
-        Scrap += refund;
-
-        RecalculateSpacingTargets(snapDistances: true);
-        RecalculateSupportAuras();
+        refund = 0; soldName = "";
+        if (idx <= 0 || idx >= Units.Count) return false;
+        var u = Units[idx]; refund = u.Spec.SellPrice;
+        soldName = $"{u.Spec.DisplayName} {CarriageCatalog.GetTierStars(u.Tier)}";
+        Units.RemoveAt(idx); _prevWheels.Remove(u.Id); Scrap += refund;
+        RefreshFormation();
         return true;
     }
 
-    public bool TryMoveCarriage(int unitIndex, int delta)
+    public bool TryMoveCarriage(int from, int delta)
     {
-        int targetIndex = unitIndex + delta;
-        return TryMoveCarriageTo(unitIndex, targetIndex);
-    }
-
-    public bool TryMoveCarriageTo(int fromIndex, int toIndex)
-    {
-        if (fromIndex <= 0 || fromIndex >= Units.Count) return false;
-        if (toIndex <= 0 || toIndex >= Units.Count) return false;
-        if (fromIndex == toIndex) return false;
-
-        var moving = Units[fromIndex];
-        Units.RemoveAt(fromIndex);
-        Units.Insert(toIndex, moving);
-        RecalculateSpacingTargets(snapDistances: true);
-        RecalculateSupportAuras();
+        int to = from + delta;
+        if (from <= 0 || from >= Units.Count || to <= 0 || to >= Units.Count || from == to) return false;
+        var m = Units[from]; Units.RemoveAt(from); Units.Insert(to, m);
+        RefreshFormation();
         return true;
     }
 
     public List<MergeCandidate> GetAvailableMerges()
     {
-        var result = new List<MergeCandidate>(4);
+        var list = new List<MergeCandidate>(4);
         for (int tier = 1; tier <= 2; tier++)
-        {
-            foreach (var type in CarriageCatalog.AllCarriageTypes)
-            {
-                if (CountCarriages(type, tier) >= 3)
-                {
-                    result.Add(new MergeCandidate(type, tier));
-                }
-            }
-        }
-        return result;
+            foreach (var t in CarriageCatalog.AllCarriageTypes)
+                if (CountCarriages(t, tier) >= 3) list.Add(new(t, tier));
+        return list;
     }
 
     public bool TryMergeCarriages(CarriageType type, int fromTier, out UnitSpec? upgradedSpec)
     {
         upgradedSpec = null;
-        if (fromTier < 1 || fromTier >= 3) return false;
+        if (fromTier is < 1 or >= 3) return false;
+        var match = new List<int>(4);
+        for (int i = 1; i < Units.Count; i++) if (Units[i].CarriageType == type && Units[i].Tier == fromTier) match.Add(i);
+        if (match.Count < 3) return false;
 
-        var matchingIndices = new List<int>(4);
-        for (int i = 1; i < Units.Count; i++)
-        {
-            if (Units[i].CarriageType == type && Units[i].Tier == fromTier)
-            {
-                matchingIndices.Add(i);
-            }
-        }
-
-        if (matchingIndices.Count < 3) return false;
-
-        // Keep frontmost copy as survivor and upgrade it; remove the other two
-        var anchor = Units[matchingIndices[0]];
-        var absorbB = Units[matchingIndices[2]];
-        var absorbA = Units[matchingIndices[1]];
-
-        Units.RemoveAt(matchingIndices[2]);
-        Units.RemoveAt(matchingIndices[1]);
-        _prevWheels.Remove(absorbB.Id);
-        _prevWheels.Remove(absorbA.Id);
-
-        var nextSpec = CarriageCatalog.GetCarriage(type, fromTier + 1);
-        anchor.UpgradeToSpec(nextSpec);
-        upgradedSpec = nextSpec;
-
-        RecalculateSpacingTargets(snapDistances: true);
-        RecalculateSupportAuras();
-        OnCarriageMerged?.Invoke(anchor.Position, nextSpec);
+        var anchor = Units[match[0]];
+        for (int k = 2; k >= 1; k--) { _prevWheels.Remove(Units[match[k]].Id); Units.RemoveAt(match[k]); }
+        anchor.UpgradeToSpec(upgradedSpec = CarriageCatalog.GetCarriage(type, fromTier + 1));
+        RefreshFormation();
         return true;
     }
 
-    // =========================================================================
-    // INTERNAL KINEMATICS, AURAS & TIRE TRACKS
-    // =========================================================================
+    private void RefreshFormation() { RecalculateSpacingTargets(true); RecalculateSupportAuras(); }
 
-    private void RecalculateSpacingTargets(bool snapDistances)
+    private void RecalculateSpacingTargets(bool snap)
     {
-        float dist = 0f;
-        ConvoyUnit? prev = null;
-
+        float dist = 0f; ConvoyUnit? prev = null;
         for (int i = 0; i < Units.Count; i++)
         {
             var u = Units[i];
             if (!u.IsAlive) continue;
-
-            if (prev != null)
-            {
-                float spacing = prev.Spec.RearHitchOffset + u.Spec.FrontHitchOffset + GameConfig.HitchCouplerLength;
-                dist += spacing;
-            }
-
+            if (prev != null) dist += prev.Spec.RearHitchOffset + u.Spec.FrontHitchOffset + GameConfig.HitchCouplerLength;
             u.TargetTrailDist = dist;
-            if (snapDistances || prev == null)
-            {
-                u.CurrentTrailDist = dist;
-            }
-
+            if (snap || prev == null) u.CurrentTrailDist = dist;
             prev = u;
         }
     }
@@ -420,98 +238,45 @@ public sealed class ConvoyController
     private void FollowLeadTrail(ConvoyUnit lead, ArenaBounds arena, float dt)
     {
         if (Units.Count <= 1 || dt <= 0.00001f) return;
+        int aliveCount = 0;
+        for (int i = 1; i < Units.Count; i++) if (Units[i].IsAlive) aliveCount++;
+        if (aliveCount == 0) return;
 
-        float spacingBlend = 1f - Mathf.Exp(-7.5f * dt);
-        float whipBlend = 1f - Mathf.Exp(-6.5f * dt);
-        float targetWhip = IsDrifting ? -Mathf.Sign(_driftAngleDelta) * 14f : 0f;
-        float maxSpeed = Mathf.Max(GameConfig.BaseCruiseSpeed * 2.8f, 440f);
-
-        int aliveCarriages = 0;
-        for (int i = 1; i < Units.Count; i++)
-        {
-            if (Units[i].IsAlive) aliveCarriages++;
-        }
-        if (aliveCarriages == 0) return;
-
-        ConvoyUnit prev = lead;
-        int aliveRank = 0;
-        for (int i = 1; i < Units.Count; i++)
+        float sBlend = 1f - Mathf.Exp(-7.5f * dt), wBlend = 1f - Mathf.Exp(-6.5f * dt);
+        float targetWhip = _drifting ? -Mathf.Sign(_driftDelta) * 14f : 0f, maxSpeed = Mathf.Max(GameConfig.BaseCruiseSpeed * 2.8f, 440f);
+        for (int i = 1, rank = 0; i < Units.Count; i++)
         {
             var u = Units[i];
-            if (!u.IsAlive)
-            {
-                u.IsWhipCrushing = false;
-                u.LateralWhipSpeed = 0f;
-                continue;
-            }
-
-            aliveRank++;
+            if (!u.IsAlive) { u.IsWhipCrushing = false; u.LateralWhipSpeed = 0f; continue; }
+            float tailFactor = (float)++rank / aliveCount;
             Vector2 prevPos = u.Position;
-            u.CurrentTrailDist = Mathf.Lerp(u.CurrentTrailDist, u.TargetTrailDist, spacingBlend);
+            u.CurrentTrailDist = Mathf.Lerp(u.CurrentTrailDist, u.TargetTrailDist, sBlend);
             Trail.SampleAtDistanceBack(u.CurrentTrailDist, lead.Position, lead.Angle, out u.Position, out u.Angle);
-
-            // Centrifugal tail-whip scales stronger toward the back of the train
-            float tailFactor = (float)aliveRank / aliveCarriages;
-            u.WhipOffset = Mathf.Lerp(u.WhipOffset, targetWhip * tailFactor, whipBlend);
+            u.WhipOffset = Mathf.Lerp(u.WhipOffset, targetWhip * tailFactor, wBlend);
             Vector2 right = Vector2.FromAngle(u.Angle + Mathf.Pi * 0.5f);
-            u.Position += right * u.WhipOffset;
-
-            u.Position = arena.ClampPoint(u.Position, u.Spec.CollisionRadius + 2f);
-
+            u.Position = arena.ClampPoint(u.Position + right * u.WhipOffset, u.Spec.CollisionRadius + 2f);
             u.Velocity = ((u.Position - prevPos) / dt).LimitLength(maxSpeed);
             u.ActualSpeed = u.Velocity.Length();
-            u.HitchAngle = Mathf.Wrap(u.Angle - prev.Angle, -Mathf.Pi, Mathf.Pi);
             u.LateralWhipSpeed = Mathf.Abs(u.Velocity.Dot(right));
-            u.IsWhipCrushing = u.LateralWhipSpeed >= GameConfig.WhipCrushMinSpeed || (IsDrifting && tailFactor >= 0.55f);
-
-            prev = u;
+            u.IsWhipCrushing = u.LateralWhipSpeed >= GameConfig.WhipCrushMinSpeed || (_drifting && tailFactor >= 0.55f);
         }
     }
 
     public void RecalculateSupportAuras()
     {
-        for (int i = 0; i < Units.Count; i++)
-        {
-            var u = Units[i];
-            u.BuffFireRateMul = 1f;
-            u.BuffHealPerSec = 0f;
-            u.BuffShieldRegenBonus = 0f;
-            u.BuffElementLevel = 0;
-        }
-
-        // Only alive units form adjacent neighbor links during combat (and all units during shop preview)
+        for (int i = 0; i < Units.Count; i++) { var u = Units[i]; u.BuffFireRateMul = 1f; u.BuffHealPerSec = u.BuffShieldRegenBonus = 0f; u.BuffElementLevel = 0; }
         for (int i = 0; i < Units.Count; i++)
         {
             var sup = Units[i];
             if (!sup.IsAlive || sup.Spec.AuraFireRateBonus <= 0f) continue;
-
-            // Self-retention repair
             sup.BuffHealPerSec += sup.Spec.AuraHealPerSec * 0.45f;
-
-            // Adjacent front neighbor
-            for (int f = i - 1; f >= 0; f--)
-            {
-                if (!Units[f].IsAlive) continue;
-                ApplyAura(Units[f], sup.Spec);
-                break;
-            }
-
-            // Adjacent rear neighbor
-            for (int r = i + 1; r < Units.Count; r++)
-            {
-                if (!Units[r].IsAlive) continue;
-                ApplyAura(Units[r], sup.Spec);
-                break;
-            }
+            for (int dir = -1; dir <= 1; dir += 2)
+                if (FindAdjacentAlive(Units, i, dir) is { } t)
+                {
+                    t.BuffFireRateMul += sup.Spec.AuraFireRateBonus; t.BuffHealPerSec += sup.Spec.AuraHealPerSec;
+                    t.BuffShieldRegenBonus += sup.Spec.AuraShieldRegenBonus; t.BuffElementLevel = Mathf.Max(t.BuffElementLevel, sup.Spec.AuraElementLevel);
+                }
         }
-    }
-
-    private static void ApplyAura(ConvoyUnit target, UnitSpec supSpec)
-    {
-        target.BuffFireRateMul += supSpec.AuraFireRateBonus;
-        target.BuffHealPerSec += supSpec.AuraHealPerSec;
-        target.BuffShieldRegenBonus += supSpec.AuraShieldRegenBonus;
-        target.BuffElementLevel = Mathf.Max(target.BuffElementLevel, supSpec.AuraElementLevel);
     }
 
     private void UpdateUnitTimersAndPassives(float dt)
@@ -520,75 +285,40 @@ public sealed class ConvoyController
         {
             var u = Units[i];
             if (!u.IsAlive) continue;
-
-            u.InvulnTimer = Mathf.Max(0f, u.InvulnTimer - dt);
-            u.HitFlashTimer = Mathf.Max(0f, u.HitFlashTimer - dt);
-            u.MergeGlowTimer = Mathf.Max(0f, u.MergeGlowTimer - dt);
-            u.TurretRecoil = Mathf.Max(0f, u.TurretRecoil - 16f * dt);
+            u.InvulnTimer = Mathf.Max(0f, u.InvulnTimer - dt); u.HitFlashTimer = Mathf.Max(0f, u.HitFlashTimer - dt);
+            u.MergeGlowTimer = Mathf.Max(0f, u.MergeGlowTimer - dt); u.TurretRecoil = Mathf.Max(0f, u.TurretRecoil - 16f * dt);
             u.ShieldRegenDelay = Mathf.Max(0f, u.ShieldRegenDelay - dt);
-
             if (u.BounceZ > 0f || u.BounceVelZ > 0f)
             {
-                u.BounceVelZ -= 360f * dt;
-                u.BounceZ += u.BounceVelZ * dt;
-                if (u.BounceZ <= 0f)
-                {
-                    u.BounceZ = 0f;
-                    u.BounceVelZ = 0f;
-                }
+                u.BounceVelZ -= 360f * dt; u.BounceZ += u.BounceVelZ * dt;
+                if (u.BounceZ <= 0f) u.BounceZ = u.BounceVelZ = 0f;
             }
-
-            if (u.BuffHealPerSec > 0f)
-            {
-                u.Heal(u.BuffHealPerSec * dt);
-            }
-
+            if (u.BuffHealPerSec > 0f) u.Heal(u.BuffHealPerSec * dt);
             if (u.MaxShield > 0f && u.Shield < u.MaxShield && u.ShieldRegenDelay <= 0f)
+                u.Shield = Mathf.Min(u.MaxShield, u.Shield + (u.Spec.ShieldRegenPerSec + u.BuffShieldRegenBonus) * dt);
+            if (u.Spec.ScrapGenAmount > 0 && u.Spec.ScrapGenInterval > 0f && (u.ScrapGenTimer -= dt) <= 0f)
             {
-                float rate = u.Spec.ShieldRegenPerSec + u.BuffShieldRegenBonus;
-                u.Shield = Mathf.Min(u.MaxShield, u.Shield + rate * dt);
-            }
-
-            // Engineer carriage periodic Scrap generation
-            if (u.Spec.ScrapGenAmount > 0 && u.Spec.ScrapGenInterval > 0f)
-            {
-                u.ScrapGenTimer -= dt;
-                if (u.ScrapGenTimer <= 0f)
-                {
-                    u.ScrapGenTimer = u.Spec.ScrapGenInterval;
-                    Scrap += u.Spec.ScrapGenAmount;
-                    OnEngineerScrapGenerated?.Invoke(u.Position, u.Spec.ScrapGenAmount);
-                }
+                u.ScrapGenTimer = u.Spec.ScrapGenInterval; Scrap += u.Spec.ScrapGenAmount;
+                OnEngineerScrapGenerated?.Invoke(u.Position, u.Spec.ScrapGenAmount);
             }
         }
     }
 
     private void EmitTireTracks(GroundDecalLayer decals, float dt)
     {
-        _trackEmitTimer -= dt;
-        if (_trackEmitTimer > 0f) return;
-        _trackEmitTimer = 0.045f;
-
+        if ((_trackTimer -= dt) > 0f) return;
+        _trackTimer = 0.045f;
         for (int i = 0; i < Units.Count; i++)
         {
             var u = Units[i];
             if (!u.IsAlive || u.BounceZ > 4f || u.ActualSpeed < 10f) continue;
-
-            Vector2 right = Vector2.FromAngle(u.Angle + Mathf.Pi * 0.5f);
-            Vector2 back = -Vector2.FromAngle(u.Angle);
-            float halfW = 5.5f * u.Spec.VisualScale;
-            Vector2 rearCenter = u.Position + back * (5f * u.Spec.VisualScale);
-            Vector2 lw = rearCenter - right * halfW;
-            Vector2 rw = rearCenter + right * halfW;
-
+            Vector2 right = Vector2.FromAngle(u.Angle + Mathf.Pi * 0.5f), rear = u.Position - Vector2.FromAngle(u.Angle) * (5f * u.Spec.VisualScale);
+            Vector2 off = right * (5.5f * u.Spec.VisualScale), lw = rear - off, rw = rear + off;
             if (_prevWheels.TryGetValue(u.Id, out var prev) && prev.Left.DistanceSquaredTo(lw) < 900f)
             {
-                bool skid = u.IsMainTractor ? IsDrifting : (u.IsWhipCrushing || IsDrifting);
-                bool nitroTrack = u.IsMainTractor && IsNitroActive;
-                decals.AddTireTrack(prev.Left, lw, skid, nitroTrack);
-                decals.AddTireTrack(prev.Right, rw, skid, nitroTrack);
+                bool skid = u.IsMainTractor ? _drifting : (u.IsWhipCrushing || _drifting), nitro = u.IsMainTractor && IsNitroActive;
+                decals.AddTireTrack(prev.Left, lw, skid, nitro); decals.AddTireTrack(prev.Right, rw, skid, nitro);
             }
-
             _prevWheels[u.Id] = (lw, rw);
         }
     }
