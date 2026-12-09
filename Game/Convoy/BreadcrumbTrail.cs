@@ -2,74 +2,151 @@ using Godot;
 
 namespace ConvoyArena.Convoy;
 
-public sealed class BreadcrumbTrail(int capacity = 2048, float recordStepPx = 3.5f)
+/// <summary>
+/// 环形路径面包屑记录器：记录主车头行驶轨迹，供后续车厢按车距精确循迹。
+/// </summary>
+public sealed class BreadcrumbTrail
 {
-    private readonly record struct Sample(Vector2 Pos, float Angle, float Dist);
+    private readonly record struct TrailSample(Vector2 Position, float Angle, float CumulativeDistance);
 
-    private readonly Sample[] _buf = new Sample[capacity];
-    private readonly float _step = recordStepPx;
-    private int _head, _count;
+    private readonly TrailSample[] _samples;
+    private readonly float _recordStepPx;
+    private int _headIndex;
+    private int _sampleCount;
 
-    public void Reset(Vector2 startPos, float startAngle, float prefillLength = 480f)
+    public BreadcrumbTrail(int capacity = 2048, float recordStepPx = 3.5f)
     {
-        _head = _count = 0;
-        Vector2 back = -Vector2.FromAngle(startAngle);
-        int steps = Mathf.CeilToInt(prefillLength / _step);
-        for (int i = steps; i >= 0; i--)
-            Push(startPos + back * (i * _step), startAngle, (steps - i) * _step);
+        _samples = new TrailSample[capacity];
+        _recordStepPx = recordStepPx;
     }
 
-    public void Record(Vector2 pos, float angle)
+    /// <summary>
+    /// 清空历史轨迹，并从起点朝车尾反方向预填充一段直线轨迹以便车厢列队起步。
+    /// </summary>
+    public void Reset(Vector2 startPosition, float startAngle, float prefillLength = 480f)
     {
-        if (_count == 0) { Push(pos, angle, 0f); return; }
-        Sample prev = _buf[_head];
-        float dist = prev.Pos.DistanceTo(pos);
-        if (dist < _step) return;
-        int segs = Mathf.Max(1, Mathf.FloorToInt(dist / _step));
-        for (int s = 1; s <= segs; s++)
+        _headIndex = 0;
+        _sampleCount = 0;
+
+        Vector2 backwardDir = -Vector2.FromAngle(startAngle);
+        int stepCount = Mathf.CeilToInt(prefillLength / _recordStepPx);
+
+        for (int i = stepCount; i >= 0; i--)
         {
-            float t = (float)s / segs;
-            Push(prev.Pos.Lerp(pos, t), Mathf.LerpAngle(prev.Angle, angle, t), prev.Dist + dist * t);
+            Vector2 samplePos = startPosition + backwardDir * (i * _recordStepPx);
+            float sampleDist = (stepCount - i) * _recordStepPx;
+            PushSample(samplePos, startAngle, sampleDist);
         }
     }
 
-    public void SampleAtDistanceBack(float distanceBack, Vector2 liveHeadPos, float liveHeadAngle, out Vector2 pos, out float angle)
+    /// <summary>
+    /// 记录主车头的新位置；若位移跨越多个采样步长，则自动线性插值补齐中间节点。
+    /// </summary>
+    public void Record(Vector2 position, float angle)
     {
-        if (_count == 0) { pos = liveHeadPos; angle = liveHeadAngle; return; }
-        Sample head = _buf[_head];
-        float liveExtra = head.Pos.DistanceTo(liveHeadPos);
-        if (distanceBack <= liveExtra && liveExtra > 0.001f)
+        if (_sampleCount == 0)
         {
-            float t = 1f - distanceBack / liveExtra;
-            pos = head.Pos.Lerp(liveHeadPos, t);
-            angle = Mathf.LerpAngle(head.Angle, liveHeadAngle, t);
+            PushSample(position, angle, 0f);
             return;
         }
 
-        float targetDist = head.Dist + liveExtra - distanceBack;
-        int cap = _buf.Length, curr = _head;
-        for (int i = 1; i < _count; i++)
+        TrailSample latest = _samples[_headIndex];
+        float movedDistance = latest.Position.DistanceTo(position);
+        if (movedDistance < _recordStepPx)
         {
-            int prev = (curr - 1 + cap) % cap;
-            Sample newer = _buf[curr], older = _buf[prev];
-            if (older.Dist <= targetDist)
-            {
-                float span = newer.Dist - older.Dist;
-                float t = span > 0.0001f ? Mathf.Clamp((targetDist - older.Dist) / span, 0f, 1f) : 0f;
-                pos = older.Pos.Lerp(newer.Pos, t);
-                angle = Mathf.LerpAngle(older.Angle, newer.Angle, t);
-                return;
-            }
-            curr = prev;
+            return;
         }
-        pos = _buf[curr].Pos;
-        angle = _buf[curr].Angle;
+
+        int segmentCount = Mathf.Max(1, Mathf.FloorToInt(movedDistance / _recordStepPx));
+        for (int segment = 1; segment <= segmentCount; segment++)
+        {
+            float t = (float)segment / segmentCount;
+            Vector2 interpolatedPos = latest.Position.Lerp(position, t);
+            float interpolatedAngle = Mathf.LerpAngle(latest.Angle, angle, t);
+            float cumulativeDist = latest.CumulativeDistance + movedDistance * t;
+            PushSample(interpolatedPos, interpolatedAngle, cumulativeDist);
+        }
     }
 
-    private void Push(Vector2 pos, float angle, float dist)
+    /// <summary>
+    /// 从当前主车头实时位置向后回溯指定距离，插值得到该处的位置与车体朝向角。
+    /// </summary>
+    public void SampleAtDistanceBack(
+        float distanceBack,
+        Vector2 liveHeadPos,
+        float liveHeadAngle,
+        out Vector2 sampledPos,
+        out float sampledAngle)
     {
-        if (_count == 0) { _head = 0; _count = 1; }
-        else { _head = (_head + 1) % _buf.Length; if (_count < _buf.Length) _count++; }
-        _buf[_head] = new(pos, angle, dist);
+        if (_sampleCount == 0)
+        {
+            sampledPos = liveHeadPos;
+            sampledAngle = liveHeadAngle;
+            return;
+        }
+
+        TrailSample headSample = _samples[_headIndex];
+        float liveSegmentLength = headSample.Position.DistanceTo(liveHeadPos);
+
+        // 目标距离落在本帧实时车头与最近采样点之间时，直接在此区间内插值。
+        if (distanceBack <= liveSegmentLength && liveSegmentLength > 0.001f)
+        {
+            float t = 1f - distanceBack / liveSegmentLength;
+            sampledPos = headSample.Position.Lerp(liveHeadPos, t);
+            sampledAngle = Mathf.LerpAngle(headSample.Angle, liveHeadAngle, t);
+            return;
+        }
+
+        float targetDistance = headSample.CumulativeDistance + liveSegmentLength - distanceBack;
+        SampleStoredTrail(targetDistance, out sampledPos, out sampledAngle);
+    }
+
+    private void SampleStoredTrail(float targetDistance, out Vector2 sampledPos, out float sampledAngle)
+    {
+        int capacity = _samples.Length;
+        int currentIndex = _headIndex;
+
+        for (int i = 1; i < _sampleCount; i++)
+        {
+            int olderIndex = (currentIndex - 1 + capacity) % capacity;
+            TrailSample newer = _samples[currentIndex];
+            TrailSample older = _samples[olderIndex];
+
+            if (older.CumulativeDistance <= targetDistance)
+            {
+                float span = newer.CumulativeDistance - older.CumulativeDistance;
+                float t = span > 0.0001f
+                    ? Mathf.Clamp((targetDistance - older.CumulativeDistance) / span, 0f, 1f)
+                    : 0f;
+
+                sampledPos = older.Position.Lerp(newer.Position, t);
+                sampledAngle = Mathf.LerpAngle(older.Angle, newer.Angle, t);
+                return;
+            }
+
+            currentIndex = olderIndex;
+        }
+
+        sampledPos = _samples[currentIndex].Position;
+        sampledAngle = _samples[currentIndex].Angle;
+    }
+
+    private void PushSample(Vector2 position, float angle, float cumulativeDistance)
+    {
+        if (_sampleCount == 0)
+        {
+            _headIndex = 0;
+            _sampleCount = 1;
+        }
+        else
+        {
+            _headIndex = (_headIndex + 1) % _samples.Length;
+            if (_sampleCount < _samples.Length)
+            {
+                _sampleCount++;
+            }
+        }
+
+        _samples[_headIndex] = new TrailSample(position, angle, cumulativeDistance);
     }
 }

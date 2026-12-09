@@ -2,14 +2,24 @@ using Godot;
 
 namespace ConvoyArena.Arena;
 
+/// <summary>
+/// 绘制竞技场地面纹理、参考网格、中心准星标记、金属围墙、警示条纹及四角掩体。
+/// </summary>
 public partial class ArenaRenderer : Node2D
 {
+    private const float OuterSandPadding = 900f;
+    private const float WallThickness = 16f;
+
     private ArenaBounds _bounds = null!;
-    private Texture2D? _floorTile, _outerTile;
+    private Texture2D? _floorTile;
+    private Texture2D? _outerTile;
 
     public void Initialize(ArenaBounds bounds, Texture2D? floorTile, Texture2D? outerTile)
     {
-        _bounds = bounds; _floorTile = floorTile; _outerTile = outerTile;
+        _bounds = bounds;
+        _floorTile = floorTile;
+        _outerTile = outerTile;
+
         TextureFilter = TextureFilterEnum.Nearest;
         TextureRepeat = TextureRepeatEnum.Enabled;
         ZIndex = -100;
@@ -18,61 +28,126 @@ public partial class ArenaRenderer : Node2D
 
     public override void _Draw()
     {
-        if (_bounds == null) return;
-        float h = _bounds.HalfSize, size = h * 2f;
-        const float outerPad = 900f, wallThick = 16f;
+        if (_bounds == null)
+        {
+            return;
+        }
 
-        Rect2 outerRect = new(-h - outerPad, -h - outerPad, size + outerPad * 2f, size + outerPad * 2f);
-        if (_outerTile != null) DrawTextureRect(_outerTile, outerRect, true, new(0.28f, 0.24f, 0.20f, 1f));
-        else DrawRect(outerRect, new(0.11f, 0.10f, 0.09f, 1f));
+        float halfSize = _bounds.HalfSize;
+        float arenaSize = halfSize * 2f;
+
+        DrawBackgroundAndFloor(halfSize, arenaSize);
+        DrawFloorGrid(halfSize);
+        DrawCenterCrosshair();
+        DrawBoundaryWallsAndHazards(halfSize, arenaSize);
+        DrawCornerBunkers(halfSize);
+    }
+
+    private void DrawBackgroundAndFloor(float halfSize, float arenaSize)
+    {
+        var outerRect = new Rect2(
+            -halfSize - OuterSandPadding,
+            -halfSize - OuterSandPadding,
+            arenaSize + OuterSandPadding * 2f,
+            arenaSize + OuterSandPadding * 2f);
+
+        if (_outerTile != null)
+        {
+            DrawTextureRect(_outerTile, outerRect, true, new Color(0.28f, 0.24f, 0.20f, 1f));
+        }
+        else
+        {
+            DrawRect(outerRect, new Color(0.11f, 0.10f, 0.09f, 1f));
+        }
 
         Rect2 arenaRect = _bounds.Rect;
-        if (_floorTile != null) DrawTextureRect(_floorTile, arenaRect, true, new(0.84f, 0.80f, 0.74f, 1f));
-        else DrawRect(arenaRect, new(0.26f, 0.24f, 0.21f, 1f));
-
-        Color gridLine = new(0.14f, 0.13f, 0.12f, 0.28f);
-        for (float p = -h + 136f; p < h; p += 136f)
+        if (_floorTile != null)
         {
-            DrawLine(new(p, -h), new(p, h), gridLine, 1.5f);
-            DrawLine(new(-h, p), new(h, p), gridLine, 1.5f);
+            DrawTextureRect(_floorTile, arenaRect, true, new Color(0.84f, 0.80f, 0.74f, 1f));
+        }
+        else
+        {
+            DrawRect(arenaRect, new Color(0.26f, 0.24f, 0.21f, 1f));
+        }
+    }
+
+    private void DrawFloorGrid(float halfSize)
+    {
+        var gridColor = new Color(0.14f, 0.13f, 0.12f, 0.28f);
+        for (float pos = -halfSize + 136f; pos < halfSize; pos += 136f)
+        {
+            DrawLine(new Vector2(pos, -halfSize), new Vector2(pos, halfSize), gridColor, 1.5f);
+            DrawLine(new Vector2(-halfSize, pos), new Vector2(halfSize, pos), gridColor, 1.5f);
+        }
+    }
+
+    private void DrawCenterCrosshair()
+    {
+        var markingColor = new Color(0.95f, 0.72f, 0.26f, 0.22f);
+        DrawArc(Vector2.Zero, 78f, 0f, Mathf.Tau, 48, markingColor, 2.5f);
+        DrawArc(Vector2.Zero, 16f, 0f, Mathf.Tau, 24, markingColor, 2.0f);
+
+        foreach (float sign in new[] { -1f, 1f })
+        {
+            DrawLine(new Vector2(sign * 24f, 0f), new Vector2(sign * 104f, 0f), markingColor, 2.0f);
+            DrawLine(new Vector2(0f, sign * 24f), new Vector2(0f, sign * 104f), markingColor, 2.0f);
+        }
+    }
+
+    private void DrawBoundaryWallsAndHazards(float halfSize, float arenaSize)
+    {
+        // 内侧墙角投影
+        DrawRect(new Rect2(-halfSize, -halfSize, arenaSize, 12f), new Color(0.05f, 0.04f, 0.04f, 0.42f));
+        DrawRect(new Rect2(-halfSize, -halfSize, 12f, arenaSize), new Color(0.05f, 0.04f, 0.04f, 0.34f));
+
+        // 四周金属防撞墙体
+        var wallColor = new Color(0.20f, 0.22f, 0.25f, 1f);
+        DrawRect(new Rect2(-halfSize - WallThickness, -halfSize - WallThickness, arenaSize + WallThickness * 2f, WallThickness), wallColor);
+        DrawRect(new Rect2(-halfSize - WallThickness, halfSize, arenaSize + WallThickness * 2f, WallThickness), wallColor);
+        DrawRect(new Rect2(-halfSize - WallThickness, -halfSize, WallThickness, arenaSize), wallColor);
+        DrawRect(new Rect2(halfSize, -halfSize, WallThickness, arenaSize), wallColor);
+
+        // 间断式黄黑安全警示带
+        var hazardYellow = new Color(0.96f, 0.70f, 0.16f, 0.78f);
+        for (float pos = -halfSize; pos < halfSize; pos += 34f)
+        {
+            float stripeLength = Mathf.Min(18f, halfSize - pos);
+            DrawRect(new Rect2(pos, -halfSize - 4f, stripeLength, 4f), hazardYellow);
+            DrawRect(new Rect2(pos, halfSize, stripeLength, 4f), hazardYellow);
+            DrawRect(new Rect2(-halfSize - 4f, pos, 4f, stripeLength), hazardYellow);
+            DrawRect(new Rect2(halfSize, pos, 4f, stripeLength), hazardYellow);
         }
 
-        Color centerCol = new(0.95f, 0.72f, 0.26f, 0.22f);
-        DrawArc(Vector2.Zero, 78f, 0f, Mathf.Tau, 48, centerCol, 2.5f);
-        DrawArc(Vector2.Zero, 16f, 0f, Mathf.Tau, 24, centerCol, 2.0f);
-        foreach (float s in new[] { -1f, 1f })
+        // 内外轮廓描边
+        DrawRect(_bounds.Rect, new Color(0.14f, 0.12f, 0.10f, 0.88f), false, 2.5f);
+        DrawRect(
+            new Rect2(-halfSize - WallThickness, -halfSize - WallThickness, arenaSize + WallThickness * 2f, arenaSize + WallThickness * 2f),
+            new Color(0.46f, 0.50f, 0.56f, 0.95f),
+            false,
+            2.5f);
+    }
+
+    private void DrawCornerBunkers(float halfSize)
+    {
+        float cornerOffset = halfSize + WallThickness * 0.5f;
+        Vector2[] cornerCenters =
         {
-            DrawLine(new(s * 24f, 0f), new(s * 104f, 0f), centerCol, 2.0f);
-            DrawLine(new(0f, s * 24f), new(0f, s * 104f), centerCol, 2.0f);
-        }
+            new(-cornerOffset, -cornerOffset),
+            new(cornerOffset, -cornerOffset),
+            new(-cornerOffset, cornerOffset),
+            new(cornerOffset, cornerOffset)
+        };
 
-        Color hazardYellow = new(0.96f, 0.70f, 0.16f, 0.78f), wallBase = new(0.20f, 0.22f, 0.25f, 1f);
-        DrawRect(new(-h, -h, size, 12f), new(0.05f, 0.04f, 0.04f, 0.42f));
-        DrawRect(new(-h, -h, 12f, size), new(0.05f, 0.04f, 0.04f, 0.34f));
-        DrawRect(new(-h - wallThick, -h - wallThick, size + wallThick * 2f, wallThick), wallBase);
-        DrawRect(new(-h - wallThick, h, size + wallThick * 2f, wallThick), wallBase);
-        DrawRect(new(-h - wallThick, -h, wallThick, size), wallBase);
-        DrawRect(new(h, -h, wallThick, size), wallBase);
+        var hazardYellow = new Color(0.96f, 0.70f, 0.16f, 0.78f);
+        var bunkerFill = new Color(0.28f, 0.30f, 0.34f, 1f);
+        var beaconColor = new Color(1.0f, 0.40f, 0.18f, 0.92f);
 
-        for (float p = -h; p < h; p += 34f)
+        foreach (Vector2 center in cornerCenters)
         {
-            float len = Mathf.Min(18f, h - p);
-            DrawRect(new(p, -h - 4f, len, 4f), hazardYellow);
-            DrawRect(new(p, h, len, 4f), hazardYellow);
-            DrawRect(new(-h - 4f, p, 4f, len), hazardYellow);
-            DrawRect(new(h, p, 4f, len), hazardYellow);
-        }
-
-        DrawRect(arenaRect, new(0.14f, 0.12f, 0.10f, 0.88f), false, 2.5f);
-        DrawRect(new(-h - wallThick, -h - wallThick, size + wallThick * 2f, size + wallThick * 2f), new(0.46f, 0.50f, 0.56f, 0.95f), false, 2.5f);
-
-        float co = h + wallThick * 0.5f;
-        foreach (var c in new Vector2[] { new(-co, -co), new(co, -co), new(-co, co), new(co, co) })
-        {
-            var r = new Rect2(c - new Vector2(11f, 11f), new(22f, 22f));
-            DrawRect(r, new(0.28f, 0.30f, 0.34f, 1f));
-            DrawRect(r, hazardYellow, false, 2.0f);
-            DrawCircle(c, 3.5f, new(1.0f, 0.40f, 0.18f, 0.92f));
+            var bunkerRect = new Rect2(center - new Vector2(11f, 11f), new Vector2(22f, 22f));
+            DrawRect(bunkerRect, bunkerFill);
+            DrawRect(bunkerRect, hazardYellow, false, 2.0f);
+            DrawCircle(center, 3.5f, beaconColor);
         }
     }
 }

@@ -5,131 +5,272 @@ using ConvoyArena.Convoy;
 
 namespace ConvoyArena.UI;
 
+/// <summary>
+/// 游戏主菜单、暂停弹窗与战败结算界面的叠加层控制器。
+/// </summary>
 public partial class EndScreenOverlay : CanvasLayer
 {
-    public event Action? OnStartRunClicked, OnRestartRunClicked, OnResumeClicked, OnToggleMuteClicked, OnToggleShakeClicked;
+    public event Action? OnStartRunClicked;
+    public event Action? OnRestartRunClicked;
+    public event Action? OnResumeClicked;
+    public event Action? OnToggleMuteClicked;
+    public event Action? OnToggleShakeClicked;
 
     private PixelUi _ui = null!;
-    private Control _root = null!, _titleLayer = null!;
+    private Control _root = null!;
+    private Control _titleLayer = null!;
     private ColorRect _modalBg = null!;
     private CenterContainer _modalCenter = null!;
-    private PanelContainer _pausePanel = null!, _gameOverPanel = null!;
-    private Button _muteBtn = null!, _shakeBtn = null!;
-    private Label _goWaveLbl = null!, _goKillsLbl = null!, _goFleetLbl = null!;
+    private PanelContainer _pausePanel = null!;
+    private PanelContainer _gameOverPanel = null!;
+
+    private Button _muteBtn = null!;
+    private Button _shakeBtn = null!;
+    private Label _goWaveLbl = null!;
+    private Label _goKillsLbl = null!;
+    private Label _goFleetLbl = null!;
     private HBoxContainer _goChainRow = null!;
 
     public void Initialize(PixelUi ui)
     {
-        _ui = ui; Layer = 30; ProcessMode = ProcessModeEnum.Always;
-        _root = PixelUi.Add(this, ui.Root("ModalRoot"));
+        _ui = ui;
+        Layer = 30;
+        ProcessMode = ProcessModeEnum.Always;
+
+        _root = PixelUi.AddChildNode(this, ui.CreateRootControl("ModalRoot"));
 
         BuildTitleLayer();
-        _modalBg = PixelUi.Add(_root, new ColorRect { AnchorRight = 1f, AnchorBottom = 1f, Color = new(0.03f, 0.04f, 0.06f, 0.78f), Visible = false });
-        _modalCenter = PixelUi.Add(_root, new CenterContainer { AnchorRight = 1f, AnchorBottom = 1f, Visible = false });
+
+        _modalBg = PixelUi.AddChildNode(_root, new ColorRect
+        {
+            AnchorRight = 1f,
+            AnchorBottom = 1f,
+            Color = new Color(0.03f, 0.04f, 0.06f, 0.78f),
+            Visible = false
+        });
+
+        _modalCenter = PixelUi.AddChildNode(_root, new CenterContainer
+        {
+            AnchorRight = 1f,
+            AnchorBottom = 1f,
+            Visible = false
+        });
+
         BuildPausePanel();
         BuildGameOverPanel();
     }
 
-    private void BuildTitleLayer()
-    {
-        _titleLayer = PixelUi.Add(_root, new Control { AnchorRight = 1f, AnchorBottom = 1f, Visible = false });
-        var deck = PixelUi.Add(_titleLayer, _ui.Panel("panel_armor_main", 28f, 26f, 22f, out var body, 12));
-        deck.AnchorTop = deck.AnchorBottom = 0.5f;
-        deck.OffsetLeft = 48f; deck.OffsetRight = 540f; deck.OffsetTop = -240f; deck.OffsetBottom = 240f;
-
-        var brand = PixelUi.Add(body, PixelUi.HBox(14, passInput: true));
-        brand.AddChild(_ui.Icon("emblem_ember_convoy", 92f, 46f));
-        var titleCol = PixelUi.Add(brand, PixelUi.VBox(4, true, true));
-        titleCol.AddChild(_ui.Lbl("余烬车队", 34, PixelUi.EmberBright));
-        titleCol.AddChild(_ui.Lbl("EMBER CONVOY · WASTELAND RIG", 11, PixelUi.IonCore, numeric: true));
-        body.AddChild(_ui.Hazard(8f));
-
-        PixelUi.Add(body, _ui.Panel("panel_inspector", 24f, 14f, 12f, out var bb, 8, true));
-        bb.AddChild(_ui.Lbl("▸ 驾驶重装牵引车突围尸潮，急转甩尾绞杀敌人。", 13, PixelUi.TextSecondary, false, wrap: true));
-        bb.AddChild(_ui.Lbl("▸ 每波后进入车队商店，挂接车厢、调序光环并三合一升阶。", 13, PixelUi.TextSecondary, false, wrap: true));
-        bb.AddChild(_ui.Lbl("▸ 按住 SPACE / SHIFT 氮气冲撞，撞碎尸群回收废铁。", 13, PixelUi.TextSecondary, false, wrap: true));
-
-        var keys = PixelUi.Add(body, PixelUi.HBox(14, passInput: true));
-        keys.AddChild(_ui.Keycap("WASD", "转向")); keys.AddChild(_ui.Keycap("SPACE", "氮气")); keys.AddChild(_ui.Keycap("ESC", "暂停"));
-        body.AddChild(new Control { SizeFlagsVertical = Control.SizeFlags.ExpandFill });
-        PixelUi.Add(body, _ui.Btn("点火出击 · 启动车队 [ENTER]", UiTone.Ember, "icon_launch", 17, 18f, 12f, () => OnStartRunClicked?.Invoke())).CustomMinimumSize = new(0f, 52f);
-    }
-
-    private void BuildPausePanel()
-    {
-        _pausePanel = PixelUi.Add(_modalCenter, _ui.Panel("panel_armor_main", 28f, 24f, 20f, out var v, 10));
-        _pausePanel.CustomMinimumSize = new(360f, 0f); _pausePanel.Visible = false;
-        v.AddChild(_ui.Lbl("作战已暂停", 22, PixelUi.TextPrimary, align: HorizontalAlignment.Center));
-        v.AddChild(_ui.Hazard(6f));
-        v.AddChild(_ui.Btn("恢复作战 [ESC]", UiTone.Ember, "icon_launch", 15, 16f, 10f, () => OnResumeClicked?.Invoke()));
-        _muteBtn = PixelUi.Add(v, _ui.Btn("音效：开启", UiTone.Ion, null, 14, 14f, 8f, () => OnToggleMuteClicked?.Invoke()));
-        _shakeBtn = PixelUi.Add(v, _ui.Btn("震动：开启", UiTone.Ion, null, 14, 14f, 8f, () => OnToggleShakeClicked?.Invoke()));
-        v.AddChild(_ui.Btn("重新开始本局", UiTone.Danger, "icon_reroll", 14, 14f, 8f, () => OnRestartRunClicked?.Invoke()));
-    }
-
-    private void BuildGameOverPanel()
-    {
-        _gameOverPanel = PixelUi.Add(_modalCenter, _ui.Panel("panel_armor_alert", 28f, 24f, 20f, out var v, 12));
-        _gameOverPanel.CustomMinimumSize = new(500f, 0f); _gameOverPanel.Visible = false;
-        v.AddChild(_ui.Lbl("主车头已被摧毁", 24, PixelUi.AlertSoft, align: HorizontalAlignment.Center));
-        v.AddChild(_ui.Hazard(8f));
-
-        var grid = PixelUi.Add(v, PixelUi.HBox(10));
-        _goWaveLbl = AddStatPod(grid, "icon_wave", "抵达波次", PixelUi.EmberBright);
-        _goKillsLbl = AddStatPod(grid, "icon_skull", "累计击杀", PixelUi.AlertSoft);
-        _goFleetLbl = AddStatPod(grid, "icon_convoy", "最终编队", PixelUi.IonCore);
-
-        PixelUi.Add(v, _ui.Panel("panel_inspector", 24f, 10f, 10f, out var cb, 6));
-        cb.AddChild(_ui.Lbl("最终车队编组", 11, PixelUi.TextMuted, align: HorizontalAlignment.Center));
-        _goChainRow = PixelUi.Add(cb, PixelUi.HBox(4, BoxContainer.AlignmentMode.Center));
-        PixelUi.Add(v, _ui.Btn("重新部署车队 [ENTER]", UiTone.Ember, "icon_launch", 16, 18f, 10f, () => OnRestartRunClicked?.Invoke())).CustomMinimumSize = new(0f, 48f);
-    }
-
-    private Label AddStatPod(HBoxContainer parent, string iconKey, string caption, Color col)
-    {
-        PixelUi.Add(parent, _ui.Panel("panel_armor_sub", 20f, 10f, 8f, out var b, 4)).SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        var hdr = PixelUi.Add(b, PixelUi.HBox(5, BoxContainer.AlignmentMode.Center));
-        hdr.AddChild(_ui.Icon(iconKey, 15f)); hdr.AddChild(_ui.Lbl(caption, 12, PixelUi.TextSecondary, false));
-        return PixelUi.Add(b, _ui.Lbl("0", 20, col, numeric: true, align: HorizontalAlignment.Center));
-    }
-
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (!_root.Visible || @event is not InputEventKey { Pressed: true, Echo: false } k) return;
-        if (k.Keycode is not (Key.Enter or Key.KpEnter or Key.Space)) return;
-        if (_titleLayer.Visible) { OnStartRunClicked?.Invoke(); GetViewport().SetInputAsHandled(); }
-        else if (_gameOverPanel.Visible) { OnRestartRunClicked?.Invoke(); GetViewport().SetInputAsHandled(); }
+        if (!_root.Visible || @event is not InputEventKey { Pressed: true, Echo: false } keyEvent)
+        {
+            return;
+        }
+
+        if (keyEvent.Keycode is not (Key.Enter or Key.KpEnter or Key.Space))
+        {
+            return;
+        }
+
+        if (_titleLayer.Visible)
+        {
+            OnStartRunClicked?.Invoke();
+            GetViewport().SetInputAsHandled();
+        }
+        else if (_gameOverPanel.Visible)
+        {
+            OnRestartRunClicked?.Invoke();
+            GetViewport().SetInputAsHandled();
+        }
     }
 
-    public void ShowTitle() => SetMode(true, false, false);
-    public void HideAll() => _root.Visible = false;
-    public void ShowPause(bool muted, bool shake) { SetMode(false, true, false); UpdatePauseButtons(muted, shake); }
-
-    public void UpdatePauseButtons(bool muted, bool shake)
+    public void ShowTitle()
     {
-        _muteBtn.Text = muted ? "音效：静音" : "音效：开启"; _ui.ApplyBtnTone(_muteBtn, muted ? UiTone.Neutral : UiTone.Ion, 14f, 8f);
-        _shakeBtn.Text = shake ? "震动：开启" : "震动：关闭"; _ui.ApplyBtnTone(_shakeBtn, shake ? UiTone.Ion : UiTone.Neutral, 14f, 8f);
+        SetOverlayMode(showTitle: true, showPause: false, showGameOver: false);
+    }
+
+    public void HideAll()
+    {
+        _root.Visible = false;
+    }
+
+    public void ShowPause(bool muted, bool shakeEnabled)
+    {
+        SetOverlayMode(showTitle: false, showPause: true, showGameOver: false);
+        UpdatePauseButtons(muted, shakeEnabled);
+    }
+
+    public void UpdatePauseButtons(bool muted, bool shakeEnabled)
+    {
+        _muteBtn.Text = muted ? "音效：静音" : "音效：开启";
+        _ui.ApplyButtonTone(_muteBtn, muted ? UiTone.Neutral : UiTone.Ion, 14f, 8f);
+
+        _shakeBtn.Text = shakeEnabled ? "震动：开启" : "震动：关闭";
+        _ui.ApplyButtonTone(_shakeBtn, shakeEnabled ? UiTone.Ion : UiTone.Neutral, 14f, 8f);
     }
 
     public void ShowGameOver(int wave, int kills, IReadOnlyList<ConvoyUnit> units)
     {
-        SetMode(false, false, true);
-        _goWaveLbl.Text = $"W-{wave:00}"; _goKillsLbl.Text = kills.ToString(); _goFleetLbl.Text = $"1+{Mathf.Max(0, units.Count - 1)}";
+        SetOverlayMode(showTitle: false, showPause: false, showGameOver: true);
+
+        _goWaveLbl.Text = $"W-{wave:00}";
+        _goKillsLbl.Text = kills.ToString();
+        _goFleetLbl.Text = $"1+{Mathf.Max(0, units.Count - 1)}";
+
         PixelUi.ClearChildren(_goChainRow);
         for (int i = 0; i < units.Count; i++)
         {
-            if (i > 0) _goChainRow.AddChild(_ui.Icon("coupler_hitch_active", 16f, 14f));
-            var u = units[i];
-            PixelUi.Add(_goChainRow, _ui.Panel(u.IsMainTractor ? "panel_slot_tractor" : "panel_slot_active", 24f, 6f, 6f, out var b, 2)).CustomMinimumSize = new(48f, 48f);
-            PixelUi.Add(b, _ui.Icon(PixelUi.RoleIconKey(u.CarriageType, u.IsMainTractor), 18f)).SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
-            b.AddChild(_ui.Lbl(u.IsMainTractor ? "CMD" : $"T{u.Tier}", 10, u.IsMainTractor ? PixelUi.EmberBright : PixelUi.TierColor(u.Tier), numeric: true, align: HorizontalAlignment.Center));
+            if (i > 0)
+            {
+                _goChainRow.AddChild(_ui.CreateIcon("coupler_hitch_active", 16f, 14f));
+            }
+
+            ConvoyUnit unit = units[i];
+            string slotTexture = unit.IsMainTractor ? "panel_slot_tractor" : "panel_slot_active";
+            PanelContainer pod = PixelUi.AddChildNode(
+                _goChainRow,
+                _ui.CreatePanel(slotTexture, 24f, 6f, 6f, out VBoxContainer podBody, separation: 2));
+            pod.CustomMinimumSize = new Vector2(48f, 48f);
+
+            TextureRect roleIcon = PixelUi.AddChildNode(
+                podBody,
+                _ui.CreateIcon(PixelUi.GetRoleIconKey(unit.CarriageType, unit.IsMainTractor), 18f));
+            roleIcon.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
+
+            string tierText = unit.IsMainTractor ? "CMD" : $"T{unit.Tier}";
+            Color tierColor = unit.IsMainTractor ? PixelUi.EmberBright : PixelUi.GetTierColor(unit.Tier);
+            podBody.AddChild(_ui.CreateLabel(
+                tierText,
+                10,
+                tierColor,
+                useNumericFont: true,
+                align: HorizontalAlignment.Center));
         }
     }
 
-    private void SetMode(bool title, bool pause, bool gameOver)
+    private void BuildTitleLayer()
     {
-        _root.Visible = true; _titleLayer.Visible = title;
-        _modalBg.Visible = _modalCenter.Visible = pause || gameOver;
-        _pausePanel.Visible = pause; _gameOverPanel.Visible = gameOver;
+        _titleLayer = PixelUi.AddChildNode(_root, new Control
+        {
+            AnchorRight = 1f,
+            AnchorBottom = 1f,
+            Visible = false
+        });
+
+        PanelContainer deck = PixelUi.AddChildNode(
+            _titleLayer,
+            _ui.CreatePanel("panel_armor_main", 28f, 26f, 22f, out VBoxContainer body, separation: 12));
+        deck.AnchorTop = 0.5f;
+        deck.AnchorBottom = 0.5f;
+        deck.OffsetLeft = 48f;
+        deck.OffsetRight = 540f;
+        deck.OffsetTop = -240f;
+        deck.OffsetBottom = 240f;
+
+        HBoxContainer brandRow = PixelUi.AddChildNode(body, PixelUi.CreateHBox(14, passInput: true));
+        brandRow.AddChild(_ui.CreateIcon("emblem_ember_convoy", 92f, 46f));
+
+        VBoxContainer titleColumn = PixelUi.AddChildNode(
+            brandRow,
+            PixelUi.CreateVBox(4, expandHorizontal: true, passInput: true));
+        titleColumn.AddChild(_ui.CreateLabel("余烬车队", 34, PixelUi.EmberBright));
+        titleColumn.AddChild(_ui.CreateLabel("EMBER CONVOY · WASTELAND RIG", 11, PixelUi.IonCore, useNumericFont: true));
+
+        body.AddChild(_ui.CreateHazardStrip(8f));
+
+        PixelUi.AddChildNode(
+            body,
+            _ui.CreatePanel("panel_inspector", 24f, 14f, 12f, out VBoxContainer briefingBody, separation: 8, passInput: true));
+        briefingBody.AddChild(_ui.CreateLabel("▸ 驾驶重装牵引车突围尸潮，急转甩尾绞杀敌人。", 13, PixelUi.TextSecondary, usePixelFont: false, wrap: true));
+        briefingBody.AddChild(_ui.CreateLabel("▸ 每波后进入车队商店，挂接车厢、调序光环并三合一升阶。", 13, PixelUi.TextSecondary, usePixelFont: false, wrap: true));
+        briefingBody.AddChild(_ui.CreateLabel("▸ 按住 SPACE / SHIFT 氮气冲撞，撞碎尸群回收废铁。", 13, PixelUi.TextSecondary, usePixelFont: false, wrap: true));
+
+        HBoxContainer keysRow = PixelUi.AddChildNode(body, PixelUi.CreateHBox(14, passInput: true));
+        keysRow.AddChild(_ui.CreateKeycapHint("WASD", "转向"));
+        keysRow.AddChild(_ui.CreateKeycapHint("SPACE", "氮气"));
+        keysRow.AddChild(_ui.CreateKeycapHint("ESC", "暂停"));
+
+        body.AddChild(new Control { SizeFlagsVertical = Control.SizeFlags.ExpandFill });
+
+        Button startBtn = PixelUi.AddChildNode(
+            body,
+            _ui.CreateButton("点火出击 · 启动车队 [ENTER]", UiTone.Ember, "icon_launch", 17, 18f, 12f, () => OnStartRunClicked?.Invoke()));
+        startBtn.CustomMinimumSize = new Vector2(0f, 52f);
+    }
+
+    private void BuildPausePanel()
+    {
+        _pausePanel = PixelUi.AddChildNode(
+            _modalCenter,
+            _ui.CreatePanel("panel_armor_main", 28f, 24f, 20f, out VBoxContainer body, separation: 10));
+        _pausePanel.CustomMinimumSize = new Vector2(360f, 0f);
+        _pausePanel.Visible = false;
+
+        body.AddChild(_ui.CreateLabel("作战已暂停", 22, PixelUi.TextPrimary, align: HorizontalAlignment.Center));
+        body.AddChild(_ui.CreateHazardStrip(6f));
+        body.AddChild(_ui.CreateButton("恢复作战 [ESC]", UiTone.Ember, "icon_launch", 15, 16f, 10f, () => OnResumeClicked?.Invoke()));
+
+        _muteBtn = PixelUi.AddChildNode(
+            body,
+            _ui.CreateButton("音效：开启", UiTone.Ion, null, 14, 14f, 8f, () => OnToggleMuteClicked?.Invoke()));
+        _shakeBtn = PixelUi.AddChildNode(
+            body,
+            _ui.CreateButton("震动：开启", UiTone.Ion, null, 14, 14f, 8f, () => OnToggleShakeClicked?.Invoke()));
+
+        body.AddChild(_ui.CreateButton("重新开始本局", UiTone.Danger, "icon_reroll", 14, 14f, 8f, () => OnRestartRunClicked?.Invoke()));
+    }
+
+    private void BuildGameOverPanel()
+    {
+        _gameOverPanel = PixelUi.AddChildNode(
+            _modalCenter,
+            _ui.CreatePanel("panel_armor_alert", 28f, 24f, 20f, out VBoxContainer body, separation: 12));
+        _gameOverPanel.CustomMinimumSize = new Vector2(500f, 0f);
+        _gameOverPanel.Visible = false;
+
+        body.AddChild(_ui.CreateLabel("主车头已被摧毁", 24, PixelUi.AlertSoft, align: HorizontalAlignment.Center));
+        body.AddChild(_ui.CreateHazardStrip(8f));
+
+        HBoxContainer statsGrid = PixelUi.AddChildNode(body, PixelUi.CreateHBox(10));
+        _goWaveLbl = AddGameOverStatPod(statsGrid, "icon_wave", "抵达波次", PixelUi.EmberBright);
+        _goKillsLbl = AddGameOverStatPod(statsGrid, "icon_skull", "累计击杀", PixelUi.AlertSoft);
+        _goFleetLbl = AddGameOverStatPod(statsGrid, "icon_convoy", "最终编队", PixelUi.IonCore);
+
+        PixelUi.AddChildNode(
+            body,
+            _ui.CreatePanel("panel_inspector", 24f, 10f, 10f, out VBoxContainer chainBody, separation: 6));
+        chainBody.AddChild(_ui.CreateLabel("最终车队编组", 11, PixelUi.TextMuted, align: HorizontalAlignment.Center));
+        _goChainRow = PixelUi.AddChildNode(chainBody, PixelUi.CreateHBox(4, BoxContainer.AlignmentMode.Center));
+
+        Button restartBtn = PixelUi.AddChildNode(
+            body,
+            _ui.CreateButton("重新部署车队 [ENTER]", UiTone.Ember, "icon_launch", 16, 18f, 10f, () => OnRestartRunClicked?.Invoke()));
+        restartBtn.CustomMinimumSize = new Vector2(0f, 48f);
+    }
+
+    private Label AddGameOverStatPod(HBoxContainer parent, string iconKey, string caption, Color valueColor)
+    {
+        PanelContainer pod = PixelUi.AddChildNode(
+            parent,
+            _ui.CreatePanel("panel_armor_sub", 20f, 10f, 8f, out VBoxContainer podBody, separation: 4));
+        pod.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+
+        HBoxContainer headerRow = PixelUi.AddChildNode(podBody, PixelUi.CreateHBox(5, BoxContainer.AlignmentMode.Center));
+        headerRow.AddChild(_ui.CreateIcon(iconKey, 15f));
+        headerRow.AddChild(_ui.CreateLabel(caption, 12, PixelUi.TextSecondary, usePixelFont: false));
+
+        return PixelUi.AddChildNode(
+            podBody,
+            _ui.CreateLabel("0", 20, valueColor, useNumericFont: true, align: HorizontalAlignment.Center));
+    }
+
+    private void SetOverlayMode(bool showTitle, bool showPause, bool showGameOver)
+    {
+        _root.Visible = true;
+        _titleLayer.Visible = showTitle;
+        _modalBg.Visible = showPause || showGameOver;
+        _modalCenter.Visible = showPause || showGameOver;
+        _pausePanel.Visible = showPause;
+        _gameOverPanel.Visible = showGameOver;
     }
 }

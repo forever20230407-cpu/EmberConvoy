@@ -3,24 +3,80 @@ using ConvoyArena.Data;
 
 namespace ConvoyArena.Enemies;
 
+/// <summary>
+/// 敌人对象池中的单个敌人实体状态。
+/// </summary>
 public sealed class EnemyEntity
 {
-    public bool Active, IsLaunched, IsWalking, IsPrimed;
+    // 存活与行为标志
+    public bool Active;
+    public bool IsLaunched;
+    public bool IsWalking;
+    public bool IsPrimed;
+
+    // 浮空击飞途中仅允许尚有余血的敌人继续受击，已被撞死的敌人等落地时结算死亡。
+    public bool CanBeHit => Active && (!IsLaunched || Hp > 0f);
+
     public EnemyKind Kind;
     public EnemySpec Spec = null!;
-    public Vector2 Position, Velocity;
-    public float Angle, Hp, MaxHp, Radius, MoveSpeed, Mass, ContactDamage;
-    public float JumpZ, VelZ, SpinSpeed, HitFlashTimer, BurnTimer, SlowTimer, DamageCooldown, WalkDistance;
-    public float FuseTimer, ActionTimer, StrafeSign = 1f;
 
-    public void Reset(EnemySpec spec, Vector2 spawnPos)
+    // 运动与基础战斗属性
+    public Vector2 Position;
+    public Vector2 Velocity;
+    public float Angle;
+    public float Hp;
+    public float MaxHp;
+    public float Radius;
+    public float MoveSpeed;
+    public float Mass;
+    public float ContactDamage;
+
+    // 击飞、动画与状态计时器
+    public float JumpZ;
+    public float VelZ;
+    public float SpinSpeed;
+    public float HitFlashTimer;
+    public float BurnTimer;
+    public float SlowTimer;
+    public float DamageCooldown;
+    public float WalkDistance;
+    public float FuseTimer;
+    public float ActionTimer;
+    public float StrafeSign = 1f;
+
+    /// <summary>
+    /// 使用指定敌人规格重置实体状态并放置到出生位置。
+    /// </summary>
+    public void Reset(EnemySpec spec, Vector2 spawnPosition)
     {
-        Active = true; Kind = spec.Kind; Spec = spec; Position = spawnPos; Velocity = Vector2.Zero;
+        Active = true;
+        Kind = spec.Kind;
+        Spec = spec;
+        Position = spawnPosition;
+        Velocity = Vector2.Zero;
         Angle = (float)GD.RandRange(-Mathf.Pi, Mathf.Pi);
-        MaxHp = Hp = spec.MaxHp; Radius = spec.Radius; Mass = spec.Mass; ContactDamage = spec.ContactDamage;
+
+        MaxHp = spec.MaxHp;
+        Hp = spec.MaxHp;
+        Radius = spec.Radius;
+        Mass = spec.Mass;
+        ContactDamage = spec.ContactDamage;
         MoveSpeed = spec.MoveSpeed + (float)GD.RandRange(-spec.SpeedJitter, spec.SpeedJitter);
-        IsLaunched = IsWalking = IsPrimed = false;
-        JumpZ = VelZ = SpinSpeed = HitFlashTimer = BurnTimer = SlowTimer = DamageCooldown = WalkDistance = FuseTimer = 0f;
+
+        IsLaunched = false;
+        IsWalking = false;
+        IsPrimed = false;
+
+        JumpZ = 0f;
+        VelZ = 0f;
+        SpinSpeed = 0f;
+        HitFlashTimer = 0f;
+        BurnTimer = 0f;
+        SlowTimer = 0f;
+        DamageCooldown = 0f;
+        WalkDistance = 0f;
+        FuseTimer = 0f;
+
         ActionTimer = spec.SpecialCooldown > 0f ? (float)GD.RandRange(0.9, 1.8) : 0f;
         StrafeSign = GD.Randf() < 0.5f ? -1f : 1f;
     }

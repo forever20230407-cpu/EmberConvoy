@@ -9,9 +9,13 @@ using ConvoyArena.Rendering;
 
 namespace ConvoyArena.Enemies;
 
+/// <summary>
+/// 敌人对象池与 AI 行为系统：管理刷怪、受击、击飞落地结算、燃烧、自爆与酸液喷吐。
+/// </summary>
 public sealed class EnemySystem
 {
     public const int PoolSize = 512;
+
     public EnemyEntity[] Enemies { get; } = new EnemyEntity[PoolSize];
     public WaveSpawner Spawner { get; } = new();
     public int ActiveCount { get; private set; }
@@ -19,177 +23,486 @@ public sealed class EnemySystem
     public int WaveKills { get; private set; }
 
     private readonly SpatialHashGrid _grid = new(56f);
-    private readonly List<int> _sepBuf = new(32);
+    private readonly List<int> _separationBuffer = new(32);
 
     public event Action<EnemyEntity, Vector2>? OnEnemyKilled;
     public event Action<Vector2, float, float, float>? OnBoomerDetonated;
     public event Action<Vector2, Vector2, float>? OnSpitterFired;
     public event Action<Vector2, float>? OnBoomerPrimed;
 
-    public EnemySystem() { for (int i = 0; i < PoolSize; i++) Enemies[i] = new(); }
+    public EnemySystem()
+    {
+        for (int i = 0; i < PoolSize; i++)
+        {
+            Enemies[i] = new EnemyEntity();
+        }
+    }
 
-    public void ResetNewRun() { ClearAll(); TotalKills = WaveKills = 0; }
-    public void StartWave(int waveNumber) { ClearAll(); WaveKills = 0; Spawner.StartWave(waveNumber); }
-    public void ClearAll() { for (int i = 0; i < PoolSize; i++) Enemies[i].Active = false; ActiveCount = 0; _grid.Clear(); }
-    public void QueryGrid(Vector2 center, float radius, List<int> results) => _grid.Query(center, radius, results);
+    public void ResetNewRun()
+    {
+        ClearAll();
+        TotalKills = 0;
+        WaveKills = 0;
+    }
+
+    public void StartWave(int waveNumber)
+    {
+        ClearAll();
+        WaveKills = 0;
+        Spawner.StartWave(waveNumber);
+    }
+
+    public void ClearAll()
+    {
+        for (int i = 0; i < PoolSize; i++)
+        {
+            Enemies[i].Active = false;
+        }
+
+        ActiveCount = 0;
+        _grid.Clear();
+    }
+
+    public void QueryGrid(Vector2 center, float radius, List<int> results)
+    {
+        _grid.Query(center, radius, results);
+    }
 
     public int FindNearestEnemy(Vector2 origin, float maxRange)
     {
-        float bestD2 = maxRange * maxRange; int best = -1;
-        for (int i = 0; i < PoolSize; i++)
-        {
-            var e = Enemies[i];
-            if (!e.Active || e.Hp <= 0f) continue;
-            float d2 = origin.DistanceSquaredTo(e.Position);
-            if (d2 < bestD2) { bestD2 = d2; best = i; }
-        }
-        return best;
-    }
-
-    public bool ApplyDamage(int idx, float dmg, bool ignite = false, bool slow = false, Vector2 hitDir = default)
-    {
-        if (idx < 0 || idx >= PoolSize || !Enemies[idx].Active) return false;
-        var e = Enemies[idx];
-        e.Hp -= dmg; e.HitFlashTimer = 0.09f;
-        if (ignite) e.BurnTimer = Mathf.Max(e.BurnTimer, 3.0f);
-        if (slow) e.SlowTimer = Mathf.Max(e.SlowTimer, 2.2f);
-        if (e.Hp > 0f) return false;
-        if (e.Kind == EnemyKind.Boomer && !e.IsPrimed) { PrimeBoomer(e); return false; }
-        if (!e.IsLaunched) { KillEnemy(idx, hitDir); return true; }
-        return false;
-    }
-
-    public void LaunchEnemy(int idx, Vector2 launchVel, float velZ, float spinSpeed)
-    {
-        if (idx < 0 || idx >= PoolSize || !Enemies[idx].Active) return;
-        var e = Enemies[idx];
-        e.IsLaunched = true; e.Velocity = launchVel; e.SpinSpeed = spinSpeed;
-        e.VelZ = Mathf.Max(e.VelZ, velZ); e.JumpZ = Mathf.Max(e.JumpZ, 2f);
-    }
-
-    public void PrimeBoomer(EnemyEntity e)
-    {
-        if (!e.Active || e.Kind != EnemyKind.Boomer || e.IsPrimed) return;
-        e.IsPrimed = true; e.HitFlashTimer = 0.14f;
-        e.FuseTimer = e.Spec.SpecialCooldown > 0f ? e.Spec.SpecialCooldown : 0.58f;
-        OnBoomerPrimed?.Invoke(e.Position, e.Spec.SpecialRadius);
-    }
-
-    public void Update(ConvoyController convoy, ArenaBounds arena, GroundDecalLayer decals, float dt)
-    {
-        RebuildGridAndCount();
-        for (int s = 0, n = Spawner.StepAndComputeSpawnCount(ActiveCount, dt); s < n; s++)
-            if (SpawnEnemy(WaveConfig.PickEnemyKind(Spawner.CurrentWave.WaveNumber, GD.Randf()), arena.SamplePerimeterSpawn(convoy.LeadPosition, 270f)))
-                ActiveCount++;
+        float bestDistanceSq = maxRange * maxRange;
+        int bestIndex = -1;
 
         for (int i = 0; i < PoolSize; i++)
         {
-            var e = Enemies[i];
-            if (!e.Active) continue;
-            e.IsWalking = false;
-            e.HitFlashTimer = Mathf.Max(0f, e.HitFlashTimer - dt); e.SlowTimer = Mathf.Max(0f, e.SlowTimer - dt); e.DamageCooldown = Mathf.Max(0f, e.DamageCooldown - dt);
-
-            if (e.BurnTimer > 0f)
+            EnemyEntity enemy = Enemies[i];
+            if (!enemy.Active || enemy.Hp <= 0f)
             {
-                e.BurnTimer -= dt; e.Hp -= 24f * dt;
-                if (e.Hp <= 0f)
-                {
-                    if (e.Kind == EnemyKind.Boomer) PrimeBoomer(e);
-                    else if (!e.IsLaunched) { KillEnemy(i, e.Velocity); continue; }
-                }
-            }
-            if (e.Kind == EnemyKind.Boomer && e.IsPrimed && (e.FuseTimer -= dt) <= 0f) { DetonateBoomer(i); continue; }
-
-            if (e.IsLaunched)
-            {
-                e.Position = arena.ClampPoint(e.Position + e.Velocity * dt, e.Radius);
-                e.Velocity *= Mathf.Exp(-2.3f * dt); e.Angle += e.SpinSpeed * dt; e.VelZ -= 460f * dt; e.JumpZ += e.VelZ * dt;
-                if (e.JumpZ <= 0f)
-                {
-                    e.JumpZ = e.VelZ = 0f; e.IsLaunched = false;
-                    if (e.Kind == EnemyKind.Boomer && e.IsPrimed) e.FuseTimer = Mathf.Min(e.FuseTimer, 0.10f);
-                    else if (e.Hp <= 0f) KillEnemy(i, e.Velocity);
-                    else decals.AddSplat(e.Position, 4.5f, new(0.28f, 0.42f, 0.16f, 0.36f), 10f);
-                }
                 continue;
             }
 
-            var target = convoy.FindNearestAlive(e.Position, out float bestD2);
-            if (target == null) continue;
-            if (e.Kind == EnemyKind.Boomer && e.IsPrimed) { e.Velocity *= Mathf.Exp(-8.5f * dt); e.Position = arena.ClampPoint(e.Position + e.Velocity * dt, e.Radius); continue; }
-            if (e.Kind == EnemyKind.Boomer && bestD2 <= 42f * 42f) { PrimeBoomer(e); continue; }
-            if (e.Kind == EnemyKind.Spitter) { UpdateSpitter(e, target, bestD2, arena, dt); continue; }
-
-            Vector2 toTarget = target.Position - e.Position, moveDir = Vector2.Zero;
-            if (toTarget.LengthSquared() > 4f)
+            float distanceSq = origin.DistanceSquaredTo(enemy.Position);
+            if (distanceSq < bestDistanceSq)
             {
-                moveDir = toTarget.Normalized();
-                e.Velocity = e.Velocity.Lerp(moveDir * e.MoveSpeed * (e.SlowTimer > 0f ? 0.42f : 1f), 6f * dt);
-                e.Angle = Mathf.LerpAngle(e.Angle, moveDir.Angle(), 8f * dt);
+                bestDistanceSq = distanceSq;
+                bestIndex = i;
             }
-
-            _grid.Query(e.Position, e.Radius * 2.1f, _sepBuf);
-            Vector2 sep = Vector2.Zero;
-            for (int q = 0, checkedN = 0; q < _sepBuf.Count && checkedN < 4; q++)
-            {
-                int oIdx = _sepBuf[q];
-                if (oIdx == i || !Enemies[oIdx].Active || Enemies[oIdx].IsLaunched) continue;
-                Vector2 diff = e.Position - Enemies[oIdx].Position;
-                float minD = e.Radius + Enemies[oIdx].Radius, d2 = diff.LengthSquared();
-                if (d2 > 0.01f && d2 < minD * minD) { float d = Mathf.Sqrt(d2); sep += diff / d * ((minD - d) * 4.5f); checkedN++; }
-            }
-
-            Vector2 step = e.Velocity + sep;
-            e.Position = arena.ClampPoint(e.Position + step * dt, e.Radius);
-            float walkSpd = Mathf.Min(e.Velocity.Dot(moveDir), step.Dot(moveDir));
-            if (walkSpd > 2f) { e.IsWalking = true; e.WalkDistance += walkSpd * dt; }
         }
-        RebuildGridAndCount();
+
+        return bestIndex;
     }
 
-    private void UpdateSpitter(EnemyEntity e, ConvoyUnit target, float bestD2, ArenaBounds arena, float dt)
+    /// <summary>
+    /// 对指定下标敌人施加伤害和异常状态；浮空非自爆怪在落地瞬间结算死亡。
+    /// </summary>
+    public bool ApplyDamage(int index, float damage, bool ignite = false, bool slow = false, Vector2 hitDir = default)
     {
-        float dist = Mathf.Sqrt(bestD2), spd = e.MoveSpeed * (e.SlowTimer > 0f ? 0.42f : 1f);
-        Vector2 dir = dist > 1f ? (target.Position - e.Position) / dist : Vector2.Right;
-        Vector2 desired = dist > 225f ? dir * spd : dist < 115f ? -dir * (spd * 0.78f) : new Vector2(-dir.Y, dir.X) * (e.StrafeSign * spd * 0.65f);
-        e.Velocity = e.Velocity.Lerp(desired, 5.5f * dt); e.Angle = Mathf.LerpAngle(e.Angle, dir.Angle(), 9f * dt);
-        e.Position = arena.ClampPoint(e.Position + e.Velocity * dt, e.Radius);
-
-        if ((e.ActionTimer -= dt) <= 0f && dist <= 270f)
+        if (index < 0 || index >= PoolSize || !Enemies[index].Active)
         {
-            e.ActionTimer = e.Spec.SpecialCooldown * (float)GD.RandRange(0.85, 1.25);
-            OnSpitterFired?.Invoke(e.Position, arena.ClampPoint(target.Position + target.Velocity * 0.48f + Vector2.FromAngle(GD.Randf() * Mathf.Tau) * 14f, 32f), e.Spec.SpecialDamage);
+            return false;
         }
-    }
 
-    private bool SpawnEnemy(EnemyKind kind, Vector2 pos)
-    {
-        for (int i = 0; i < PoolSize; i++) if (!Enemies[i].Active) { Enemies[i].Reset(EnemyCatalog.Get(kind), pos); return true; }
+        EnemyEntity enemy = Enemies[index];
+        enemy.Hp -= damage;
+        enemy.HitFlashTimer = 0.09f;
+
+        if (ignite)
+        {
+            enemy.BurnTimer = Mathf.Max(enemy.BurnTimer, 3.0f);
+        }
+
+        if (slow)
+        {
+            enemy.SlowTimer = Mathf.Max(enemy.SlowTimer, 2.2f);
+        }
+
+        if (enemy.Hp > 0f)
+        {
+            return false;
+        }
+
+        if (enemy.Kind == EnemyKind.Boomer && !enemy.IsPrimed)
+        {
+            PrimeBoomer(enemy);
+            return false;
+        }
+
+        if (!enemy.IsLaunched)
+        {
+            KillEnemy(index, hitDir);
+            return true;
+        }
+
         return false;
     }
 
-    private void KillEnemy(int idx, Vector2 killDir)
+    public void LaunchEnemy(int index, Vector2 launchVelocity, float verticalSpeed, float spinSpeed)
     {
-        var e = Enemies[idx];
-        if (!e.Active) return;
-        e.Active = e.IsPrimed = false; TotalKills++; WaveKills++;
-        OnEnemyKilled?.Invoke(e, killDir);
+        if (index < 0 || index >= PoolSize || !Enemies[index].Active)
+        {
+            return;
+        }
+
+        EnemyEntity enemy = Enemies[index];
+        enemy.IsLaunched = true;
+        enemy.Velocity = launchVelocity;
+        enemy.SpinSpeed = spinSpeed;
+        enemy.VelZ = Mathf.Max(enemy.VelZ, verticalSpeed);
+        enemy.JumpZ = Mathf.Max(enemy.JumpZ, 2f);
     }
 
-    private void DetonateBoomer(int idx)
+    public void PrimeBoomer(EnemyEntity enemy)
     {
-        var e = Enemies[idx];
-        if (!e.Active) return;
-        Vector2 pos = e.Position;
-        float r = e.Spec.SpecialRadius > 0f ? e.Spec.SpecialRadius : 70f, cDmg = e.Spec.SpecialDamage > 0f ? e.Spec.SpecialDamage : 20f;
-        KillEnemy(idx, Vector2.Zero);
-        OnBoomerDetonated?.Invoke(pos, r, 68f, cDmg);
+        if (!enemy.Active || enemy.Kind != EnemyKind.Boomer || enemy.IsPrimed)
+        {
+            return;
+        }
+
+        enemy.IsPrimed = true;
+        enemy.HitFlashTimer = 0.14f;
+        enemy.FuseTimer = enemy.Spec.SpecialCooldown > 0f ? enemy.Spec.SpecialCooldown : 0.58f;
+        OnBoomerPrimed?.Invoke(enemy.Position, enemy.Spec.SpecialRadius);
+    }
+
+    /// <summary>
+    /// 推进波次刷怪、更新全部活跃敌人并重建空间哈希表。
+    /// </summary>
+    public void Update(ConvoyController convoy, ArenaBounds arena, GroundDecalLayer decals, float deltaTime)
+    {
+        RebuildGridAndCount();
+        SpawnWaveEnemies(convoy, arena, deltaTime);
+
+        for (int i = 0; i < PoolSize; i++)
+        {
+            EnemyEntity enemy = Enemies[i];
+            if (!enemy.Active)
+            {
+                continue;
+            }
+
+            UpdateSingleEnemy(i, enemy, convoy, arena, decals, deltaTime);
+        }
+
+        RebuildGridAndCount();
+    }
+
+    private void SpawnWaveEnemies(ConvoyController convoy, ArenaBounds arena, float deltaTime)
+    {
+        int spawnCount = Spawner.StepAndComputeSpawnCount(ActiveCount, deltaTime);
+        int waveNumber = Spawner.CurrentWave.WaveNumber;
+
+        for (int s = 0; s < spawnCount; s++)
+        {
+            EnemyKind kind = WaveConfig.PickEnemyKind(waveNumber, GD.Randf());
+            Vector2 spawnPos = arena.SamplePerimeterSpawn(convoy.LeadPosition, 270f);
+
+            if (SpawnEnemy(kind, spawnPos))
+            {
+                ActiveCount++;
+            }
+        }
+    }
+
+    private void UpdateSingleEnemy(
+        int index,
+        EnemyEntity enemy,
+        ConvoyController convoy,
+        ArenaBounds arena,
+        GroundDecalLayer decals,
+        float deltaTime)
+    {
+        enemy.IsWalking = false;
+        TickStatusTimers(enemy, deltaTime);
+
+        if (ApplyBurnDamageOverTime(index, enemy, deltaTime))
+        {
+            return;
+        }
+
+        if (enemy.Kind == EnemyKind.Boomer && enemy.IsPrimed)
+        {
+            enemy.FuseTimer -= deltaTime;
+            if (enemy.FuseTimer <= 0f)
+            {
+                DetonateBoomer(index);
+                return;
+            }
+        }
+
+        if (enemy.IsLaunched)
+        {
+            UpdateLaunchedEnemy(index, enemy, arena, decals, deltaTime);
+            return;
+        }
+
+        ConvoyUnit? target = convoy.FindNearestAlive(enemy.Position, out float bestDistanceSq);
+        if (target == null)
+        {
+            return;
+        }
+
+        if (enemy.Kind == EnemyKind.Boomer && enemy.IsPrimed)
+        {
+            enemy.Velocity *= Mathf.Exp(-8.5f * deltaTime);
+            enemy.Position = arena.ClampPoint(enemy.Position + enemy.Velocity * deltaTime, enemy.Radius);
+            return;
+        }
+
+        if (enemy.Kind == EnemyKind.Boomer && bestDistanceSq <= 42f * 42f)
+        {
+            PrimeBoomer(enemy);
+            return;
+        }
+
+        if (enemy.Kind == EnemyKind.Spitter)
+        {
+            UpdateSpitter(enemy, target, bestDistanceSq, arena, deltaTime);
+            return;
+        }
+
+        UpdateChasingEnemy(index, enemy, target, arena, deltaTime);
+    }
+
+    private static void TickStatusTimers(EnemyEntity enemy, float deltaTime)
+    {
+        enemy.HitFlashTimer = Mathf.Max(0f, enemy.HitFlashTimer - deltaTime);
+        enemy.SlowTimer = Mathf.Max(0f, enemy.SlowTimer - deltaTime);
+        enemy.DamageCooldown = Mathf.Max(0f, enemy.DamageCooldown - deltaTime);
+    }
+
+    private bool ApplyBurnDamageOverTime(int index, EnemyEntity enemy, float deltaTime)
+    {
+        if (enemy.BurnTimer <= 0f)
+        {
+            return false;
+        }
+
+        enemy.BurnTimer -= deltaTime;
+        enemy.Hp -= 24f * deltaTime;
+
+        if (enemy.Hp > 0f)
+        {
+            return false;
+        }
+
+        if (enemy.Kind == EnemyKind.Boomer)
+        {
+            PrimeBoomer(enemy);
+            return false;
+        }
+
+        if (!enemy.IsLaunched)
+        {
+            KillEnemy(index, enemy.Velocity);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void UpdateLaunchedEnemy(
+        int index,
+        EnemyEntity enemy,
+        ArenaBounds arena,
+        GroundDecalLayer decals,
+        float deltaTime)
+    {
+        enemy.Position = arena.ClampPoint(enemy.Position + enemy.Velocity * deltaTime, enemy.Radius);
+        enemy.Velocity *= Mathf.Exp(-2.3f * deltaTime);
+        enemy.Angle += enemy.SpinSpeed * deltaTime;
+        enemy.VelZ -= 460f * deltaTime;
+        enemy.JumpZ += enemy.VelZ * deltaTime;
+
+        if (enemy.JumpZ > 0f)
+        {
+            return;
+        }
+
+        enemy.JumpZ = 0f;
+        enemy.VelZ = 0f;
+        enemy.IsLaunched = false;
+
+        if (enemy.Kind == EnemyKind.Boomer && enemy.IsPrimed)
+        {
+            enemy.FuseTimer = Mathf.Min(enemy.FuseTimer, 0.10f);
+        }
+        else if (enemy.Hp <= 0f)
+        {
+            KillEnemy(index, enemy.Velocity);
+        }
+        else
+        {
+            decals.AddSplat(enemy.Position, 4.5f, new Color(0.28f, 0.42f, 0.16f, 0.36f), 10f);
+        }
+    }
+
+    private void UpdateChasingEnemy(
+        int index,
+        EnemyEntity enemy,
+        ConvoyUnit target,
+        ArenaBounds arena,
+        float deltaTime)
+    {
+        Vector2 toTarget = target.Position - enemy.Position;
+        Vector2 moveDir = Vector2.Zero;
+
+        if (toTarget.LengthSquared() > 4f)
+        {
+            moveDir = toTarget.Normalized();
+            float speedMul = enemy.SlowTimer > 0f ? 0.42f : 1f;
+            Vector2 desiredVelocity = moveDir * (enemy.MoveSpeed * speedMul);
+
+            enemy.Velocity = enemy.Velocity.Lerp(desiredVelocity, 6f * deltaTime);
+            enemy.Angle = Mathf.LerpAngle(enemy.Angle, moveDir.Angle(), 8f * deltaTime);
+        }
+
+        Vector2 separation = ComputeSeparationForce(index, enemy);
+        Vector2 stepVelocity = enemy.Velocity + separation;
+
+        enemy.Position = arena.ClampPoint(enemy.Position + stepVelocity * deltaTime, enemy.Radius);
+
+        float forwardWalkSpeed = Mathf.Min(enemy.Velocity.Dot(moveDir), stepVelocity.Dot(moveDir));
+        if (forwardWalkSpeed > 2f)
+        {
+            enemy.IsWalking = true;
+            enemy.WalkDistance += forwardWalkSpeed * deltaTime;
+        }
+    }
+
+    private Vector2 ComputeSeparationForce(int selfIndex, EnemyEntity self)
+    {
+        _grid.Query(self.Position, self.Radius * 2.1f, _separationBuffer);
+
+        Vector2 separation = Vector2.Zero;
+        int checkedNeighbors = 0;
+
+        for (int q = 0; q < _separationBuffer.Count && checkedNeighbors < 4; q++)
+        {
+            int otherIndex = _separationBuffer[q];
+            if (otherIndex == selfIndex)
+            {
+                continue;
+            }
+
+            EnemyEntity other = Enemies[otherIndex];
+            if (!other.Active || other.IsLaunched)
+            {
+                continue;
+            }
+
+            Vector2 offset = self.Position - other.Position;
+            float minDistance = self.Radius + other.Radius;
+            float distanceSq = offset.LengthSquared();
+
+            if (distanceSq > 0.01f && distanceSq < minDistance * minDistance)
+            {
+                float distance = Mathf.Sqrt(distanceSq);
+                Vector2 pushDir = offset / distance;
+                separation += pushDir * ((minDistance - distance) * 4.5f);
+                checkedNeighbors++;
+            }
+        }
+
+        return separation;
+    }
+
+    private void UpdateSpitter(EnemyEntity enemy, ConvoyUnit target, float bestDistanceSq, ArenaBounds arena, float deltaTime)
+    {
+        float distance = Mathf.Sqrt(bestDistanceSq);
+        float speed = enemy.MoveSpeed * (enemy.SlowTimer > 0f ? 0.42f : 1f);
+        Vector2 toTargetDir = distance > 1f ? (target.Position - enemy.Position) / distance : Vector2.Right;
+
+        // 酸液喷吐怪保持中距离风筝走位：太远上前、太近后撤、射程内横向绕行。
+        Vector2 desiredVelocity;
+        if (distance > 225f)
+        {
+            desiredVelocity = toTargetDir * speed;
+        }
+        else if (distance < 115f)
+        {
+            desiredVelocity = -toTargetDir * (speed * 0.78f);
+        }
+        else
+        {
+            var strafeDir = new Vector2(-toTargetDir.Y, toTargetDir.X);
+            desiredVelocity = strafeDir * (enemy.StrafeSign * speed * 0.65f);
+        }
+
+        enemy.Velocity = enemy.Velocity.Lerp(desiredVelocity, 5.5f * deltaTime);
+        enemy.Angle = Mathf.LerpAngle(enemy.Angle, toTargetDir.Angle(), 9f * deltaTime);
+        enemy.Position = arena.ClampPoint(enemy.Position + enemy.Velocity * deltaTime, enemy.Radius);
+
+        enemy.ActionTimer -= deltaTime;
+        if (enemy.ActionTimer <= 0f && distance <= 270f)
+        {
+            enemy.ActionTimer = enemy.Spec.SpecialCooldown * (float)GD.RandRange(0.85, 1.25);
+
+            Vector2 scatter = Vector2.FromAngle(GD.Randf() * Mathf.Tau) * 14f;
+            Vector2 predictedTarget = arena.ClampPoint(target.Position + target.Velocity * 0.48f + scatter, 32f);
+            OnSpitterFired?.Invoke(enemy.Position, predictedTarget, enemy.Spec.SpecialDamage);
+        }
+    }
+
+    private bool SpawnEnemy(EnemyKind kind, Vector2 position)
+    {
+        EnemySpec spec = EnemyCatalog.Get(kind);
+        for (int i = 0; i < PoolSize; i++)
+        {
+            if (!Enemies[i].Active)
+            {
+                Enemies[i].Reset(spec, position);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void KillEnemy(int index, Vector2 killDir)
+    {
+        EnemyEntity enemy = Enemies[index];
+        if (!enemy.Active)
+        {
+            return;
+        }
+
+        enemy.Active = false;
+        enemy.IsPrimed = false;
+        TotalKills++;
+        WaveKills++;
+        OnEnemyKilled?.Invoke(enemy, killDir);
+    }
+
+    private void DetonateBoomer(int index)
+    {
+        EnemyEntity enemy = Enemies[index];
+        if (!enemy.Active)
+        {
+            return;
+        }
+
+        Vector2 position = enemy.Position;
+        float explosionRadius = enemy.Spec.SpecialRadius > 0f ? enemy.Spec.SpecialRadius : 70f;
+        float convoyDamage = enemy.Spec.SpecialDamage > 0f ? enemy.Spec.SpecialDamage : 20f;
+
+        KillEnemy(index, Vector2.Zero);
+        OnBoomerDetonated?.Invoke(position, explosionRadius, 68f, convoyDamage);
     }
 
     private void RebuildGridAndCount()
     {
-        _grid.Clear(); int c = 0;
-        for (int i = 0; i < PoolSize; i++) if (Enemies[i].Active) { c++; _grid.Insert(i, Enemies[i].Position); }
-        ActiveCount = c;
+        _grid.Clear();
+        int count = 0;
+
+        for (int i = 0; i < PoolSize; i++)
+        {
+            if (Enemies[i].Active)
+            {
+                count++;
+                _grid.Insert(i, Enemies[i].Position);
+            }
+        }
+
+        ActiveCount = count;
     }
 }

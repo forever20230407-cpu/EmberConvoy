@@ -1,231 +1,627 @@
 #!/usr/bin/env python3
 """High-bit Pixel Art UI Atlas Baker for Ember Convoy (2x Nearest-Neighbor PNGs)."""
 
+from dataclasses import dataclass
 from pathlib import Path
 from PIL import Image
 
 OUT_DIR = Path(__file__).resolve().parent.parent / "Assets" / "Sprites" / "UI"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-TRANSPARENT, OUTLINE      = (0, 0, 0, 0),      (9, 11, 14, 255)
-ARMOR_VOID, ARMOR_DEEP    = (12, 15, 21, 255), (16, 20, 27, 255)
-ARMOR_BASE, ARMOR_MID     = (24, 30, 39, 255), (31, 39, 50, 255)
-ARMOR_PLATE, ARMOR_TRIM   = (38, 47, 60, 255), (54, 65, 81, 255)
-ARMOR_HI, ARMOR_SPEC      = (84, 99, 119, 255), (126, 144, 168, 255)
-ARMOR_SHAD, WHITE_SPEC    = (13, 17, 23, 255), (240, 247, 255, 255)
-EMBER_DARK, EMBER_MID, EMBER_CORE, EMBER_BRIGHT, EMBER_WHITE = (98, 40, 12, 255), (204, 88, 22, 255), (255, 138, 43, 255), (255, 193, 94, 255), (255, 240, 205, 255)
-ION_DARK, ION_MID, ION_CORE, ION_BRIGHT = (15, 62, 78, 255), (24, 154, 184, 255), (46, 230, 255, 255), (162, 246, 255, 255)
-GOLD_DARK, GOLD_MID, GOLD_CORE, GOLD_BRIGHT = (102, 68, 12, 255), (204, 144, 26, 255), (255, 212, 71, 255), (255, 242, 168, 255)
-MINT_DARK, MINT_MID, MINT_CORE, MINT_BRIGHT = (16, 86, 68, 255), (34, 176, 132, 255), (66, 245, 184, 255), (185, 255, 230, 255)
-LIME_DARK, LIME_CORE, LIME_BRIGHT = (30, 82, 32, 255), (116, 227, 107, 255), (196, 255, 186, 255)
-CRIMSON_DARK, CRIMSON_MID, CRIMSON_CORE, CRIMSON_BRIGHT = (86, 22, 22, 255), (176, 42, 38, 255), (255, 62, 54, 255), (255, 156, 146, 255)
-HAZARD_YELLOW, HAZARD_DARK = (216, 146, 28, 255), (20, 24, 30, 255)
+RgbaColor = tuple[int, int, int, int]
+ChamferTuple = tuple[int, int, int, int]
+
+# 基础装甲灰阶色板
+TRANSPARENT: RgbaColor = (0, 0, 0, 0)
+OUTLINE: RgbaColor = (9, 11, 14, 255)
+ARMOR_VOID: RgbaColor = (12, 15, 21, 255)
+ARMOR_DEEP: RgbaColor = (16, 20, 27, 255)
+ARMOR_BASE: RgbaColor = (24, 30, 39, 255)
+ARMOR_MID: RgbaColor = (31, 39, 50, 255)
+ARMOR_PLATE: RgbaColor = (38, 47, 60, 255)
+ARMOR_TRIM: RgbaColor = (54, 65, 81, 255)
+ARMOR_HI: RgbaColor = (84, 99, 119, 255)
+ARMOR_SPEC: RgbaColor = (126, 144, 168, 255)
+ARMOR_SHAD: RgbaColor = (13, 17, 23, 255)
+WHITE_SPEC: RgbaColor = (240, 247, 255, 255)
+
+# 余烬橙（主车头 / 主动作按钮）
+EMBER_DARK: RgbaColor = (98, 40, 12, 255)
+EMBER_MID: RgbaColor = (204, 88, 22, 255)
+EMBER_CORE: RgbaColor = (255, 138, 43, 255)
+EMBER_BRIGHT: RgbaColor = (255, 193, 94, 255)
+EMBER_WHITE: RgbaColor = (255, 240, 205, 255)
+
+# 离子青（护盾 / 信息按钮）
+ION_DARK: RgbaColor = (15, 62, 78, 255)
+ION_MID: RgbaColor = (24, 154, 184, 255)
+ION_CORE: RgbaColor = (46, 230, 255, 255)
+ION_BRIGHT: RgbaColor = (162, 246, 255, 255)
+
+# 聚变金（废铁 / 三合一升级）
+GOLD_DARK: RgbaColor = (102, 68, 12, 255)
+GOLD_MID: RgbaColor = (204, 144, 26, 255)
+GOLD_CORE: RgbaColor = (255, 212, 71, 255)
+GOLD_BRIGHT: RgbaColor = (255, 242, 168, 255)
+
+# 辅助薄荷绿（支援光环）
+MINT_DARK: RgbaColor = (16, 86, 68, 255)
+MINT_MID: RgbaColor = (34, 176, 132, 255)
+MINT_CORE: RgbaColor = (66, 245, 184, 255)
+MINT_BRIGHT: RgbaColor = (185, 255, 230, 255)
+
+# 火力青柠绿
+LIME_DARK: RgbaColor = (30, 82, 32, 255)
+LIME_CORE: RgbaColor = (116, 227, 107, 255)
+LIME_BRIGHT: RgbaColor = (196, 255, 186, 255)
+
+# 警戒猩红
+CRIMSON_DARK: RgbaColor = (86, 22, 22, 255)
+CRIMSON_MID: RgbaColor = (176, 42, 38, 255)
+CRIMSON_CORE: RgbaColor = (255, 62, 54, 255)
+CRIMSON_BRIGHT: RgbaColor = (255, 156, 146, 255)
+
+# 警示条纹
+HAZARD_YELLOW: RgbaColor = (216, 146, 28, 255)
+HAZARD_DARK: RgbaColor = (20, 24, 30, 255)
 
 
-def new_canvas(w: int, h: int) -> Image.Image:
-    return Image.new("RGBA", (w, h), TRANSPARENT)
+@dataclass(frozen=True)
+class PanelSpec:
+    """九宫格切角装甲面板配置。"""
+
+    filename: str
+    width: int
+    height: int
+    chamfers: ChamferTuple
+    fill: RgbaColor
+    inner_fill: RgbaColor | None
+    bevel_tl: RgbaColor
+    bevel_br: RgbaColor
+    inner_trim: RgbaColor
+    accent: RgbaColor | None = None
+    accent_corners: bool = False
+    rivets: bool = True
+    inset_margin: int = 4
+    alpha_bg: int = 255
 
 
-def save_2x(img: Image.Image, name: str) -> None:
-    img.resize((img.width * 2, img.height * 2), Image.Resampling.NEAREST).save(OUT_DIR / name)
+@dataclass(frozen=True)
+class ButtonSpec:
+    """机械切角按钮状态贴图配置。"""
+
+    filename: str
+    width: int
+    height: int
+    fill: RgbaColor
+    top_highlight: RgbaColor
+    bottom_shadow: RgbaColor
+    inner_color: RgbaColor
+    accent_edge: RgbaColor | None = None
+    pressed: bool = False
+    hazard_ends: bool = False
+    disabled: bool = False
 
 
-def in_chamfer(x: int, y: int, w: int, h: int, c: tuple[int, int, int, int]) -> bool:
-    return 0 <= x < w and 0 <= y < h and x + y >= c[0] and (w - 1 - x) + y >= c[1] and x + (h - 1 - y) >= c[2] and (w - 1 - x) + (h - 1 - y) >= c[3]
+def new_canvas(width: int, height: int) -> Image.Image:
+    return Image.new("RGBA", (width, height), TRANSPARENT)
 
 
-def chamfer_base(w: int, h: int, c: tuple[int, int, int, int], fill, border=OUTLINE):
-    img = new_canvas(w, h)
-    px = img.load()
-    for y in range(h):
-        for x in range(w):
-            if not in_chamfer(x, y, w, h, c):
-                continue
-            edge = any(not in_chamfer(x + dx, y + dy, w, h, c) for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)))
-            px[x, y] = border if edge else fill
-    mask = [[px[x, y] == border for x in range(w)] for y in range(h)]
-    return img, px, mask
+def save_2x(img: Image.Image, filename: str) -> None:
+    scaled = img.resize((img.width * 2, img.height * 2), Image.Resampling.NEAREST)
+    scaled.save(OUT_DIR / filename)
 
 
-def draw_chamfer_panel(w, h, chamfers=(4, 4, 4, 4), fill=ARMOR_BASE, inner_fill=None, outer_border=OUTLINE,
-                       bevel_tl=ARMOR_HI, bevel_br=ARMOR_SHAD, inner_trim=ARMOR_TRIM, accent=None,
-                       accent_corners=False, rivets=True, inset_margin=4, alpha_bg=255) -> Image.Image:
-    img, px, mask = chamfer_base(w, h, chamfers, (*fill[:3], alpha_bg), outer_border)
+def in_chamfer(x: int, y: int, width: int, height: int, chamfers: ChamferTuple) -> bool:
+    if not (0 <= x < width and 0 <= y < height):
+        return False
+
     c_tl, c_tr, c_bl, c_br = chamfers
+    return (
+        x + y >= c_tl
+        and (width - 1 - x) + y >= c_tr
+        and x + (height - 1 - y) >= c_bl
+        and (width - 1 - x) + (height - 1 - y) >= c_br
+    )
 
-    for y in range(1, h - 1):
-        for x in range(1, w - 1):
-            if px[x, y] == TRANSPARENT or mask[y][x]:
+
+def chamfer_base(
+    width: int,
+    height: int,
+    chamfers: ChamferTuple,
+    fill: RgbaColor,
+    border: RgbaColor = OUTLINE,
+):
+    img = new_canvas(width, height)
+    pixels = img.load()
+    neighbor_offsets = ((-1, 0), (1, 0), (0, -1), (0, 1))
+
+    for y in range(height):
+        for x in range(width):
+            if not in_chamfer(x, y, width, height, chamfers):
                 continue
-            t, l, b, r = mask[y - 1][x], mask[y][x - 1], mask[y + 1][x], mask[y][x + 1]
-            if t and l: px[x, y] = ARMOR_SPEC if accent is None else accent
-            elif t or l: px[x, y] = bevel_tl
-            elif b or r: px[x, y] = bevel_br
 
-    if inner_fill is not None and inset_margin >= 3:
-        m, iw, ih = inset_margin, w - inset_margin * 2, h - inset_margin * 2
-        ic = tuple(max(1, v - m + 1) for v in chamfers)
-        for iy in range(ih):
-            for ix in range(iw):
-                if not in_chamfer(ix, iy, iw, ih, ic):
+            is_edge = any(
+                not in_chamfer(x + dx, y + dy, width, height, chamfers)
+                for dx, dy in neighbor_offsets
+            )
+            pixels[x, y] = border if is_edge else fill
+
+    border_mask = [[pixels[x, y] == border for x in range(width)] for y in range(height)]
+    return img, pixels, border_mask
+
+
+def draw_chamfer_panel(spec: PanelSpec) -> Image.Image:
+    width = spec.width
+    height = spec.height
+    body_fill = (*spec.fill[:3], spec.alpha_bg)
+
+    img, pixels, border_mask = chamfer_base(width, height, spec.chamfers, body_fill, OUTLINE)
+    c_tl, c_tr, c_bl, c_br = spec.chamfers
+
+    # 绘制外框内侧高光与阴影斜边
+    for y in range(1, height - 1):
+        for x in range(1, width - 1):
+            if pixels[x, y] == TRANSPARENT or border_mask[y][x]:
+                continue
+
+            top_edge = border_mask[y - 1][x]
+            left_edge = border_mask[y][x - 1]
+            bottom_edge = border_mask[y + 1][x]
+            right_edge = border_mask[y][x + 1]
+
+            if top_edge and left_edge:
+                pixels[x, y] = ARMOR_SPEC if spec.accent is None else spec.accent
+            elif top_edge or left_edge:
+                pixels[x, y] = spec.bevel_tl
+            elif bottom_edge or right_edge:
+                pixels[x, y] = spec.bevel_br
+
+    # 绘制内嵌凹槽面板
+    if spec.inner_fill is not None and spec.inset_margin >= 3:
+        margin = spec.inset_margin
+        inner_w = width - margin * 2
+        inner_h = height - margin * 2
+        inner_chamfers = tuple(max(1, val - margin + 1) for val in spec.chamfers)
+        inner_body = (*spec.inner_fill[:3], spec.alpha_bg)
+
+        for iy in range(inner_h):
+            for ix in range(inner_w):
+                if not in_chamfer(ix, iy, inner_w, inner_h, inner_chamfers):
                     continue
-                if not in_chamfer(ix, iy - 1, iw, ih, ic) or not in_chamfer(ix - 1, iy, iw, ih, ic):
-                    px[ix + m, iy + m] = ARMOR_VOID
-                elif not in_chamfer(ix, iy + 1, iw, ih, ic) or not in_chamfer(ix + 1, iy, iw, ih, ic):
-                    px[ix + m, iy + m] = inner_trim
+
+                is_inner_tl = (
+                    not in_chamfer(ix, iy - 1, inner_w, inner_h, inner_chamfers)
+                    or not in_chamfer(ix - 1, iy, inner_w, inner_h, inner_chamfers)
+                )
+                is_inner_br = (
+                    not in_chamfer(ix, iy + 1, inner_w, inner_h, inner_chamfers)
+                    or not in_chamfer(ix + 1, iy, inner_w, inner_h, inner_chamfers)
+                )
+
+                if is_inner_tl:
+                    pixels[ix + margin, iy + margin] = ARMOR_VOID
+                elif is_inner_br:
+                    pixels[ix + margin, iy + margin] = spec.inner_trim
                 else:
-                    px[ix + m, iy + m] = (*inner_fill[:3], alpha_bg)
+                    pixels[ix + margin, iy + margin] = inner_body
 
-    if rivets and w >= 32 and h >= 32:
-        for rx, ry in ((max(c_tl, 4), 2), (w - 2 - max(c_tr, 4), 2), (max(c_bl, 4), h - 4), (w - 2 - max(c_br, 4), h - 4)):
-            if 2 <= rx < w - 3 and 2 <= ry < h - 3:
-                px[rx, ry], px[rx + 1, ry], px[rx, ry + 1], px[rx + 1, ry + 1] = ARMOR_SPEC, ARMOR_TRIM, ARMOR_TRIM, OUTLINE
+    # 四角工业铆钉
+    if spec.rivets and width >= 32 and height >= 32:
+        rivet_positions = (
+            (max(c_tl, 4), 2),
+            (width - 2 - max(c_tr, 4), 2),
+            (max(c_bl, 4), height - 4),
+            (width - 2 - max(c_br, 4), height - 4),
+        )
+        for rx, ry in rivet_positions:
+            if 2 <= rx < width - 3 and 2 <= ry < height - 3:
+                pixels[rx, ry] = ARMOR_SPEC
+                pixels[rx + 1, ry] = ARMOR_TRIM
+                pixels[rx, ry + 1] = ARMOR_TRIM
+                pixels[rx + 1, ry + 1] = OUTLINE
 
-    if accent is not None and accent_corners:
+    # 可选四角高亮条纹
+    if spec.accent is not None and spec.accent_corners:
         for dx in range(3):
-            for y, cl, cr in ((1, c_tl, c_tr), (h - 2, c_bl, c_br)):
-                if cl + 1 + dx < w // 2 - 2: px[cl + 1 + dx, y] = accent
-                if w - 2 - cr - dx > w // 2 + 2: px[w - 2 - cr - dx, y] = accent
+            for y, cl, cr in ((1, c_tl, c_tr), (height - 2, c_bl, c_br)):
+                if cl + 1 + dx < width // 2 - 2:
+                    pixels[cl + 1 + dx, y] = spec.accent
+                if width - 2 - cr - dx > width // 2 + 2:
+                    pixels[width - 2 - cr - dx, y] = spec.accent
+
     return img
 
 
-def draw_mech_button(w, h, fill, top_hi, bot_sh, inner_col, accent_edge=None, pressed=False, hazard_ends=False, disabled=False) -> Image.Image:
-    img, px, mask = chamfer_base(w, h, (3, 2, 2, 3), fill)
-    for y in range(1, h - 1):
-        for x in range(1, w - 1):
-            if px[x, y] == TRANSPARENT or mask[y][x]:
+def draw_mech_button(spec: ButtonSpec) -> Image.Image:
+    width = spec.width
+    height = spec.height
+    img, pixels, border_mask = chamfer_base(width, height, (3, 2, 2, 3), spec.fill)
+
+    for y in range(1, height - 1):
+        for x in range(1, width - 1):
+            if pixels[x, y] == TRANSPARENT or border_mask[y][x]:
                 continue
-            tl, br = mask[y - 1][x] or mask[y][x - 1], mask[y + 1][x] or mask[y][x + 1]
-            if pressed:
-                px[x, y] = bot_sh if tl else top_hi if br else inner_col
-            elif tl: px[x, y] = top_hi
-            elif br or (y == h - 3 and not disabled): px[x, y] = bot_sh
-            elif y == 2 and accent_edge is not None: px[x, y] = accent_edge
-            else: px[x, y] = inner_col
-    if hazard_ends and not disabled:
-        for y in range(3, h - 3):
-            for x in (2, 3, 4, w - 5, w - 4, w - 3):
-                if not mask[y][x] and px[x, y] != TRANSPARENT:
-                    px[x, y] = HAZARD_YELLOW if (x + y) % 4 < 2 else HAZARD_DARK
+
+            tl_edge = border_mask[y - 1][x] or border_mask[y][x - 1]
+            br_edge = border_mask[y + 1][x] or border_mask[y][x + 1]
+
+            if spec.pressed:
+                if tl_edge:
+                    pixels[x, y] = spec.bottom_shadow
+                elif br_edge:
+                    pixels[x, y] = spec.top_highlight
+                else:
+                    pixels[x, y] = spec.inner_color
+            elif tl_edge:
+                pixels[x, y] = spec.top_highlight
+            elif br_edge or (y == height - 3 and not spec.disabled):
+                pixels[x, y] = spec.bottom_shadow
+            elif y == 2 and spec.accent_edge is not None:
+                pixels[x, y] = spec.accent_edge
+            else:
+                pixels[x, y] = spec.inner_color
+
+    if spec.hazard_ends and not spec.disabled:
+        end_columns = (2, 3, 4, width - 5, width - 4, width - 3)
+        for y in range(3, height - 3):
+            for x in end_columns:
+                if not border_mask[y][x] and pixels[x, y] != TRANSPARENT:
+                    pixels[x, y] = HAZARD_YELLOW if (x + y) % 4 < 2 else HAZARD_DARK
+
     return img
 
 
-def bake_panels():
-    specs = [
-        ("panel_armor_main.png",       48, (5, 5, 5, 5), ARMOR_PLATE,     ARMOR_BASE,         ARMOR_HI,     ARMOR_SHAD,   ARMOR_TRIM,     None,           False, True,  4, 246),
-        ("panel_armor_sub.png",        36, (3, 3, 3, 3), ARMOR_MID,       ARMOR_DEEP,         ARMOR_HI,     ARMOR_SHAD,   ARMOR_TRIM,     None,           False, True,  3, 238),
-        ("panel_slot_active.png",      40, (4, 4, 4, 4), ARMOR_PLATE,     ARMOR_DEEP,         ARMOR_HI,     ARMOR_SHAD,   ARMOR_TRIM,     None,           False, True,  3, 248),
-        ("panel_slot_tractor.png",     40, (4, 4, 4, 4), (44, 38, 36, 255), (22, 18, 17, 255), EMBER_CORE,  EMBER_DARK,   (92, 56, 32, 255), EMBER_BRIGHT, True,  True,  3, 250),
-        ("panel_slot_empty.png",       40, (4, 4, 4, 4), ARMOR_VOID,      (10, 13, 18, 255),  ARMOR_TRIM,   OUTLINE,      ARMOR_BASE,     None,           False, False, 3, 205),
-        ("panel_slot_fusion.png",      40, (4, 4, 4, 4), (56, 46, 20, 255), (24, 21, 14, 255), GOLD_CORE,   GOLD_DARK,    GOLD_MID,       GOLD_BRIGHT,    True,  True,  3, 252),
-        ("panel_slot_drop_target.png", 40, (4, 4, 4, 4), ION_DARK,        (10, 28, 36, 255),  ION_CORE,     ION_MID,      ION_CORE,       ION_BRIGHT,     True,  False, 3, 225),
-        ("panel_supply_bay.png",       40, (2, 2, 5, 5), ARMOR_PLATE,     ARMOR_DEEP,         ARMOR_HI,     ARMOR_SHAD,   ARMOR_TRIM,     None,           False, True,  3, 248),
-        ("panel_inspector.png",        40, (4, 4, 4, 4), ARMOR_MID,       (11, 16, 22, 255),  ARMOR_HI,     ARMOR_SHAD,   ION_DARK,       ION_CORE,       True,  True,  3, 248),
-        ("panel_armor_alert.png",      40, (5, 5, 5, 5), (42, 22, 24, 255), (20, 12, 14, 255), CRIMSON_CORE, CRIMSON_DARK, CRIMSON_MID,   CRIMSON_BRIGHT, True,  True,  4, 250),
+def bake_panels() -> None:
+    panel_specs = [
+        PanelSpec(
+            filename="panel_armor_main.png",
+            width=48,
+            height=48,
+            chamfers=(5, 5, 5, 5),
+            fill=ARMOR_PLATE,
+            inner_fill=ARMOR_BASE,
+            bevel_tl=ARMOR_HI,
+            bevel_br=ARMOR_SHAD,
+            inner_trim=ARMOR_TRIM,
+            rivets=True,
+            inset_margin=4,
+            alpha_bg=246,
+        ),
+        PanelSpec(
+            filename="panel_armor_sub.png",
+            width=36,
+            height=36,
+            chamfers=(3, 3, 3, 3),
+            fill=ARMOR_MID,
+            inner_fill=ARMOR_DEEP,
+            bevel_tl=ARMOR_HI,
+            bevel_br=ARMOR_SHAD,
+            inner_trim=ARMOR_TRIM,
+            rivets=True,
+            inset_margin=3,
+            alpha_bg=238,
+        ),
+        PanelSpec(
+            filename="panel_slot_active.png",
+            width=40,
+            height=40,
+            chamfers=(4, 4, 4, 4),
+            fill=ARMOR_PLATE,
+            inner_fill=ARMOR_DEEP,
+            bevel_tl=ARMOR_HI,
+            bevel_br=ARMOR_SHAD,
+            inner_trim=ARMOR_TRIM,
+            rivets=True,
+            inset_margin=3,
+            alpha_bg=248,
+        ),
+        PanelSpec(
+            filename="panel_slot_tractor.png",
+            width=40,
+            height=40,
+            chamfers=(4, 4, 4, 4),
+            fill=(44, 38, 36, 255),
+            inner_fill=(22, 18, 17, 255),
+            bevel_tl=EMBER_CORE,
+            bevel_br=EMBER_DARK,
+            inner_trim=(92, 56, 32, 255),
+            accent=EMBER_BRIGHT,
+            accent_corners=True,
+            rivets=True,
+            inset_margin=3,
+            alpha_bg=250,
+        ),
+        PanelSpec(
+            filename="panel_slot_empty.png",
+            width=40,
+            height=40,
+            chamfers=(4, 4, 4, 4),
+            fill=ARMOR_VOID,
+            inner_fill=(10, 13, 18, 255),
+            bevel_tl=ARMOR_TRIM,
+            bevel_br=OUTLINE,
+            inner_trim=ARMOR_BASE,
+            rivets=False,
+            inset_margin=3,
+            alpha_bg=205,
+        ),
+        PanelSpec(
+            filename="panel_slot_fusion.png",
+            width=40,
+            height=40,
+            chamfers=(4, 4, 4, 4),
+            fill=(56, 46, 20, 255),
+            inner_fill=(24, 21, 14, 255),
+            bevel_tl=GOLD_CORE,
+            bevel_br=GOLD_DARK,
+            inner_trim=GOLD_MID,
+            accent=GOLD_BRIGHT,
+            accent_corners=True,
+            rivets=True,
+            inset_margin=3,
+            alpha_bg=252,
+        ),
+        PanelSpec(
+            filename="panel_slot_drop_target.png",
+            width=40,
+            height=40,
+            chamfers=(4, 4, 4, 4),
+            fill=ION_DARK,
+            inner_fill=(10, 28, 36, 255),
+            bevel_tl=ION_CORE,
+            bevel_br=ION_MID,
+            inner_trim=ION_CORE,
+            accent=ION_BRIGHT,
+            accent_corners=True,
+            rivets=False,
+            inset_margin=3,
+            alpha_bg=225,
+        ),
+        PanelSpec(
+            filename="panel_supply_bay.png",
+            width=40,
+            height=40,
+            chamfers=(2, 2, 5, 5),
+            fill=ARMOR_PLATE,
+            inner_fill=ARMOR_DEEP,
+            bevel_tl=ARMOR_HI,
+            bevel_br=ARMOR_SHAD,
+            inner_trim=ARMOR_TRIM,
+            rivets=True,
+            inset_margin=3,
+            alpha_bg=248,
+        ),
+        PanelSpec(
+            filename="panel_inspector.png",
+            width=40,
+            height=40,
+            chamfers=(4, 4, 4, 4),
+            fill=ARMOR_MID,
+            inner_fill=(11, 16, 22, 255),
+            bevel_tl=ARMOR_HI,
+            bevel_br=ARMOR_SHAD,
+            inner_trim=ION_DARK,
+            accent=ION_CORE,
+            accent_corners=True,
+            rivets=True,
+            inset_margin=3,
+            alpha_bg=248,
+        ),
+        PanelSpec(
+            filename="panel_armor_alert.png",
+            width=40,
+            height=40,
+            chamfers=(5, 5, 5, 5),
+            fill=(42, 22, 24, 255),
+            inner_fill=(20, 12, 14, 255),
+            bevel_tl=CRIMSON_CORE,
+            bevel_br=CRIMSON_DARK,
+            inner_trim=CRIMSON_MID,
+            accent=CRIMSON_BRIGHT,
+            accent_corners=True,
+            rivets=True,
+            inset_margin=4,
+            alpha_bg=250,
+        ),
     ]
-    for name, sz, ch, fill, inner, tl, br, trim, acc, ac, riv, m, a in specs:
-        img = draw_chamfer_panel(sz, sz, ch, fill, inner, OUTLINE, tl, br, trim, acc, ac, riv, m, a)
-        if name == "panel_slot_empty.png":
-            px = img.load()
+
+    for spec in panel_specs:
+        img = draw_chamfer_panel(spec)
+        if spec.filename == "panel_slot_empty.png":
+            pixels = img.load()
             for i in range(4):
-                for x, y in ((5 + i, 5), (5, 5 + i), (34 - i, 5), (34, 5 + i), (5 + i, 34), (5, 34 - i), (34 - i, 34), (34, 34 - i)):
-                    px[x, y] = ARMOR_TRIM
-        save_2x(img, name)
+                corner_brackets = (
+                    (5 + i, 5),
+                    (5, 5 + i),
+                    (34 - i, 5),
+                    (34, 5 + i),
+                    (5 + i, 34),
+                    (5, 34 - i),
+                    (34 - i, 34),
+                    (34, 34 - i),
+                )
+                for x, y in corner_brackets:
+                    pixels[x, y] = ARMOR_TRIM
+
+        save_2x(img, spec.filename)
 
 
-def bake_buttons():
-    specs = [
-        ("btn_mech_normal.png",    32, 22, ARMOR_PLATE,       ARMOR_HI,       ARMOR_SHAD,        ARMOR_MID,         None,           False, False, False),
-        ("btn_mech_hover.png",     32, 22, ARMOR_TRIM,        ARMOR_SPEC,     ARMOR_SHAD,        ARMOR_PLATE,       ION_CORE,       False, False, False),
-        ("btn_mech_pressed.png",   32, 22, ARMOR_DEEP,        ARMOR_TRIM,     ARMOR_VOID,        (20, 26, 34, 255), None,           True,  False, False),
-        ("btn_mech_disabled.png",  32, 22, ARMOR_DEEP,        ARMOR_BASE,     ARMOR_VOID,        ARMOR_VOID,        None,           False, False, True),
-        ("btn_ember_normal.png",   36, 26, EMBER_MID,         EMBER_BRIGHT,   EMBER_DARK,        (186, 76, 18, 255), EMBER_CORE,    False, True,  False),
-        ("btn_ember_hover.png",    36, 26, EMBER_CORE,        EMBER_WHITE,    EMBER_DARK,        EMBER_CORE,        EMBER_BRIGHT,   False, True,  False),
-        ("btn_ember_pressed.png",  36, 26, EMBER_DARK,        EMBER_CORE,     (64, 24, 8, 255),  (132, 52, 14, 255), None,          True,  True,  False),
-        ("btn_ion_normal.png",     32, 22, ION_DARK,          ION_CORE,       (10, 38, 50, 255), (18, 56, 72, 255), ION_MID,        False, False, False),
-        ("btn_ion_hover.png",      32, 22, ION_MID,           ION_BRIGHT,     ION_DARK,          (26, 98, 122, 255), ION_CORE,      False, False, False),
-        ("btn_ion_pressed.png",    32, 22, (12, 34, 44, 255), ION_MID,        (8, 24, 32, 255),  (14, 42, 54, 255), None,           True,  False, False),
-        ("btn_fusion_normal.png",  36, 24, GOLD_MID,          GOLD_BRIGHT,    GOLD_DARK,         (166, 112, 18, 255), GOLD_CORE,    False, False, False),
-        ("btn_fusion_hover.png",   36, 24, GOLD_CORE,         EMBER_WHITE,    GOLD_DARK,         (216, 158, 30, 255), GOLD_BRIGHT,  False, False, False),
-        ("btn_fusion_pressed.png", 36, 24, GOLD_DARK,         GOLD_CORE,      (68, 44, 8, 255),  (118, 78, 12, 255), None,          True,  False, False),
-        ("btn_danger_normal.png",  32, 22, CRIMSON_DARK,      CRIMSON_CORE,   (54, 14, 16, 255), (72, 22, 24, 255), CRIMSON_MID,    False, False, False),
-        ("btn_danger_hover.png",   32, 22, CRIMSON_MID,       CRIMSON_BRIGHT, CRIMSON_DARK,      (126, 34, 34, 255), CRIMSON_CORE,  False, False, False),
-        ("btn_danger_pressed.png", 32, 22, (46, 14, 16, 255), CRIMSON_MID,    (32, 10, 12, 255), (50, 16, 18, 255), None,           True,  False, False),
+def bake_buttons() -> None:
+    button_specs = [
+        ButtonSpec("btn_mech_normal.png", 32, 22, ARMOR_PLATE, ARMOR_HI, ARMOR_SHAD, ARMOR_MID),
+        ButtonSpec("btn_mech_hover.png", 32, 22, ARMOR_TRIM, ARMOR_SPEC, ARMOR_SHAD, ARMOR_PLATE, accent_edge=ION_CORE),
+        ButtonSpec("btn_mech_pressed.png", 32, 22, ARMOR_DEEP, ARMOR_TRIM, ARMOR_VOID, (20, 26, 34, 255), pressed=True),
+        ButtonSpec("btn_mech_disabled.png", 32, 22, ARMOR_DEEP, ARMOR_BASE, ARMOR_VOID, ARMOR_VOID, disabled=True),
+        ButtonSpec("btn_ember_normal.png", 36, 26, EMBER_MID, EMBER_BRIGHT, EMBER_DARK, (186, 76, 18, 255), accent_edge=EMBER_CORE, hazard_ends=True),
+        ButtonSpec("btn_ember_hover.png", 36, 26, EMBER_CORE, EMBER_WHITE, EMBER_DARK, EMBER_CORE, accent_edge=EMBER_BRIGHT, hazard_ends=True),
+        ButtonSpec("btn_ember_pressed.png", 36, 26, EMBER_DARK, EMBER_CORE, (64, 24, 8, 255), (132, 52, 14, 255), pressed=True, hazard_ends=True),
+        ButtonSpec("btn_ion_normal.png", 32, 22, ION_DARK, ION_CORE, (10, 38, 50, 255), (18, 56, 72, 255), accent_edge=ION_MID),
+        ButtonSpec("btn_ion_hover.png", 32, 22, ION_MID, ION_BRIGHT, ION_DARK, (26, 98, 122, 255), accent_edge=ION_CORE),
+        ButtonSpec("btn_ion_pressed.png", 32, 22, (12, 34, 44, 255), ION_MID, (8, 24, 32, 255), (14, 42, 54, 255), pressed=True),
+        ButtonSpec("btn_fusion_normal.png", 36, 24, GOLD_MID, GOLD_BRIGHT, GOLD_DARK, (166, 112, 18, 255), accent_edge=GOLD_CORE),
+        ButtonSpec("btn_fusion_hover.png", 36, 24, GOLD_CORE, EMBER_WHITE, GOLD_DARK, (216, 158, 30, 255), accent_edge=GOLD_BRIGHT),
+        ButtonSpec("btn_fusion_pressed.png", 36, 24, GOLD_DARK, GOLD_CORE, (68, 44, 8, 255), (118, 78, 12, 255), pressed=True),
+        ButtonSpec("btn_danger_normal.png", 32, 22, CRIMSON_DARK, CRIMSON_CORE, (54, 14, 16, 255), (72, 22, 24, 255), accent_edge=CRIMSON_MID),
+        ButtonSpec("btn_danger_hover.png", 32, 22, CRIMSON_MID, CRIMSON_BRIGHT, CRIMSON_DARK, (126, 34, 34, 255), accent_edge=CRIMSON_CORE),
+        ButtonSpec("btn_danger_pressed.png", 32, 22, (46, 14, 16, 255), CRIMSON_MID, (32, 10, 12, 255), (50, 16, 18, 255), pressed=True),
     ]
-    for name, *args in specs:
-        save_2x(draw_mech_button(*args), name)
+
+    for spec in button_specs:
+        save_2x(draw_mech_button(spec), spec.filename)
 
 
-def bake_signature_hardware():
+def bake_signature_hardware() -> None:
+    # 车厢连接挂钩图标（已激活 / 空槽 / 光环连接）
     for mode in ("active", "empty", "aura"):
-        img = new_canvas(20, 16); px = img.load()
-        r_hi = ARMOR_SPEC if mode != "empty" else ARMOR_TRIM
-        r_mid = ARMOR_TRIM if mode != "empty" else ARMOR_BASE
-        p_col = EMBER_CORE if mode == "active" else MINT_CORE if mode == "aura" else ARMOR_MID
-        p_hi = EMBER_BRIGHT if mode == "active" else MINT_BRIGHT if mode == "aura" else ARMOR_TRIM
+        img = new_canvas(20, 16)
+        pixels = img.load()
+
+        rail_hi = ARMOR_SPEC if mode != "empty" else ARMOR_TRIM
+        rail_mid = ARMOR_TRIM if mode != "empty" else ARMOR_BASE
+        pin_core = EMBER_CORE if mode == "active" else MINT_CORE if mode == "aura" else ARMOR_MID
+        pin_hi = EMBER_BRIGHT if mode == "active" else MINT_BRIGHT if mode == "aura" else ARMOR_TRIM
+
         for y in range(3, 13):
             for x in (0, 1, 2, 17, 18, 19):
-                px[x, y] = OUTLINE if y in (3, 12) or x in (0, 19) else r_mid
-            px[1, 4] = px[18, 4] = r_hi
+                pixels[x, y] = OUTLINE if y in (3, 12) or x in (0, 19) else rail_mid
+            pixels[1, 4] = rail_hi
+            pixels[18, 4] = rail_hi
+
         for x in range(3, 17):
-            for y, c in ((4, OUTLINE), (5, r_hi), (6, r_mid), (7, OUTLINE), (8, OUTLINE), (9, r_hi), (10, r_mid), (11, OUTLINE)):
-                px[x, y] = c
+            row_colors = (
+                (4, OUTLINE),
+                (5, rail_hi),
+                (6, rail_mid),
+                (7, OUTLINE),
+                (8, OUTLINE),
+                (9, rail_hi),
+                (10, rail_mid),
+                (11, OUTLINE),
+            )
+            for y, color in row_colors:
+                pixels[x, y] = color
+
+        center_fill = ARMOR_PLATE if mode != "empty" else ARMOR_DEEP
         for y in range(4, 12):
             for x in range(7, 13):
-                px[x, y] = OUTLINE if y in (4, 11) or x in (7, 12) else (ARMOR_PLATE if mode != "empty" else ARMOR_DEEP)
-        px[8, 5] = px[9, 5] = r_hi
+                is_collar_edge = y in (4, 11) or x in (7, 12)
+                pixels[x, y] = OUTLINE if is_collar_edge else center_fill
+
+        pixels[8, 5] = rail_hi
+        pixels[9, 5] = rail_hi
+
         for y in (7, 8):
-            for x in (9, 10): px[x, y] = p_col
-        px[9, 7] = p_hi
+            for x in (9, 10):
+                pixels[x, y] = pin_core
+        pixels[9, 7] = pin_hi
+
         if mode == "aura":
             for x in range(1, 19):
                 if x < 7 or x > 12:
-                    px[x, 7], px[x, 8] = MINT_CORE, (MINT_BRIGHT if x % 3 == 0 else MINT_MID)
-            px[8, 7] = px[11, 8] = MINT_BRIGHT
+                    pixels[x, 7] = MINT_CORE
+                    pixels[x, 8] = MINT_BRIGHT if x % 3 == 0 else MINT_MID
+            pixels[8, 7] = MINT_BRIGHT
+            pixels[11, 8] = MINT_BRIGHT
+
         save_2x(img, f"coupler_hitch_{mode}.png")
 
-    save_2x(draw_chamfer_panel(24, 12, (2, 2, 2, 2), ARMOR_TRIM, ARMOR_VOID, OUTLINE, ARMOR_SHAD, ARMOR_HI, OUTLINE, rivets=False, inset_margin=2), "energy_bar_frame.png")
+    energy_frame = draw_chamfer_panel(
+        PanelSpec(
+            filename="energy_bar_frame.png",
+            width=24,
+            height=12,
+            chamfers=(2, 2, 2, 2),
+            fill=ARMOR_TRIM,
+            inner_fill=ARMOR_VOID,
+            bevel_tl=ARMOR_SHAD,
+            bevel_br=ARMOR_HI,
+            inner_trim=OUTLINE,
+            rivets=False,
+            inset_margin=2,
+        )
+    )
+    save_2x(energy_frame, "energy_bar_frame.png")
 
-    hz = new_canvas(16, 6); px = hz.load()
+    # 黄黑警戒条纹贴图
+    hazard = new_canvas(16, 6)
+    h_pixels = hazard.load()
     for y in range(6):
         for x in range(16):
-            px[x, y] = OUTLINE if y in (0, 5) else (HAZARD_YELLOW if ((x + y) // 4) % 2 == 0 else HAZARD_DARK)
-    save_2x(hz, "hazard_strip_tile.png")
+            if y in (0, 5):
+                h_pixels[x, y] = OUTLINE
+            else:
+                h_pixels[x, y] = HAZARD_YELLOW if ((x + y) // 4) % 2 == 0 else HAZARD_DARK
+    save_2x(hazard, "hazard_strip_tile.png")
 
+    # 7 色状态指示灯
     leds = {
-        "led_off.png": (ARMOR_BASE, ARMOR_TRIM, ARMOR_MID), "led_ember.png": (EMBER_DARK, EMBER_CORE, EMBER_WHITE),
-        "led_ion.png": (ION_DARK, ION_CORE, ION_BRIGHT), "led_mint.png": (MINT_DARK, MINT_CORE, MINT_BRIGHT),
-        "led_gold.png": (GOLD_DARK, GOLD_CORE, GOLD_BRIGHT), "led_crimson.png": (CRIMSON_DARK, CRIMSON_CORE, CRIMSON_BRIGHT),
+        "led_off.png": (ARMOR_BASE, ARMOR_TRIM, ARMOR_MID),
+        "led_ember.png": (EMBER_DARK, EMBER_CORE, EMBER_WHITE),
+        "led_ion.png": (ION_DARK, ION_CORE, ION_BRIGHT),
+        "led_mint.png": (MINT_DARK, MINT_CORE, MINT_BRIGHT),
+        "led_gold.png": (GOLD_DARK, GOLD_CORE, GOLD_BRIGHT),
+        "led_crimson.png": (CRIMSON_DARK, CRIMSON_CORE, CRIMSON_BRIGHT),
         "led_lime.png": (LIME_DARK, LIME_CORE, LIME_BRIGHT),
     }
-    for fname, (dark, core, spec) in leds.items():
-        img = new_canvas(6, 6); p = img.load()
+    for fname, (dark, core, specular) in leds.items():
+        led_img = new_canvas(6, 6)
+        led_px = led_img.load()
         for y in range(6):
             for x in range(6):
-                if not (x in (0, 5) and y in (0, 5)):
-                    p[x, y] = OUTLINE if x in (0, 5) or y in (0, 5) else dark
+                if x in (0, 5) and y in (0, 5):
+                    continue
+                led_px[x, y] = OUTLINE if x in (0, 5) or y in (0, 5) else dark
+
         for y in (2, 3):
-            for x in (2, 3): p[x, y] = core
-        p[1, 1], p[2, 2] = core, spec
-        save_2x(img, fname)
+            for x in (2, 3):
+                led_px[x, y] = core
+        led_px[1, 1] = core
+        led_px[2, 2] = specular
+        save_2x(led_img, fname)
 
 
-def draw_pattern(encoded: str, pal: dict[str, tuple[int, int, int, int]]) -> Image.Image:
+def draw_pattern(encoded: str, palette: dict[str, RgbaColor]) -> Image.Image:
     rows = encoded.split("/")
-    img = new_canvas(len(rows[0]), len(rows)); px = img.load()
+    img = new_canvas(len(rows[0]), len(rows))
+    pixels = img.load()
+
     for y, row in enumerate(rows):
-        for x, ch in enumerate(row):
-            if ch in pal: px[x, y] = pal[ch]
+        for x, char in enumerate(row):
+            if char in palette:
+                pixels[x, y] = palette[char]
+
     return img
 
 
-def bake_icons():
-    P = {
-        ".": TRANSPARENT, "k": OUTLINE, "s": ARMOR_SPEC, "h": ARMOR_HI, "m": ARMOR_TRIM, "d": ARMOR_BASE,
-        "o": EMBER_CORE, "O": EMBER_BRIGHT, "e": EMBER_DARK, "c": ION_CORE, "C": ION_BRIGHT, "i": ION_DARK,
-        "g": GOLD_CORE, "G": GOLD_BRIGHT, "y": GOLD_MID, "a": MINT_CORE, "A": MINT_BRIGHT, "n": MINT_DARK,
-        "l": LIME_CORE, "L": LIME_BRIGHT, "r": CRIMSON_CORE, "R": CRIMSON_BRIGHT, "b": CRIMSON_DARK, "w": WHITE_SPEC,
+def bake_icons() -> None:
+    palette: dict[str, RgbaColor] = {
+        ".": TRANSPARENT,
+        "k": OUTLINE,
+        "s": ARMOR_SPEC,
+        "h": ARMOR_HI,
+        "m": ARMOR_TRIM,
+        "d": ARMOR_BASE,
+        "o": EMBER_CORE,
+        "O": EMBER_BRIGHT,
+        "e": EMBER_DARK,
+        "c": ION_CORE,
+        "C": ION_BRIGHT,
+        "i": ION_DARK,
+        "g": GOLD_CORE,
+        "G": GOLD_BRIGHT,
+        "y": GOLD_MID,
+        "a": MINT_CORE,
+        "A": MINT_BRIGHT,
+        "n": MINT_DARK,
+        "l": LIME_CORE,
+        "L": LIME_BRIGHT,
+        "r": CRIMSON_CORE,
+        "R": CRIMSON_BRIGHT,
+        "b": CRIMSON_DARK,
+        "w": WHITE_SPEC,
     }
+
     icons = {
         "icon_scrap.png":      ".....kkkk...../....kGggyk..../..kkkGggyk.k../.kGgkggyykGgk./.kggkGggykggk./..kkGgyykkky../.kkGgkkkkGgyk./.kGgykddkgyyk./.kgyykddkyyyk./..kgykkkkgyk../.kGgyygggyGyk./.kgykgyyykgyk./..kkkgyyykkk../.....kkkk.....",
         "icon_convoy.png":     "............../....kkkkkkk.../...kshmmmdok../..kshmmmdoOk../.kssmmmmddook./kssmmmmmmdook./kshmmmmmmdoOk./kddmmmmmmddokk/kkddddddddkkek/.kskkddkskk.../.kmmkddkmmk.../..kk....kk..../............../..............",
@@ -247,25 +643,54 @@ def bake_icons():
         "icon_pip_filled.png": "....k..../...kGk.../..kGwgk../.kGwwggk./kGwwwggyk/.kGggggk./..kggyk../...kyk.../....k....",
         "icon_pip_empty.png":  "....k..../...kmk.../..kmddk../.kmdddkk./kmdddddkk/.kddddkk./..kddkk../...kkk.../....k....",
     }
-    for fname, pat in icons.items():
-        save_2x(draw_pattern(pat, P), fname)
 
-    emblem = new_canvas(48, 24); ep = emblem.load()
+    for fname, pattern in icons.items():
+        save_2x(draw_pattern(pattern, palette), fname)
+
+    # 主标题徽章：余烬核心 + 两侧机械翼片
+    emblem = new_canvas(48, 24)
+    ep = emblem.load()
+
     for y in range(24):
         for x in range(48):
-            dx, dy = abs(x - 23.5), abs(y - 11.5)
-            d = dx + dy * 1.1
-            if d <= 9.5 and dy <= 7.5:
-                ep[x, y] = (OUTLINE if d >= 8.2 or dy >= 6.6 else (ARMOR_HI if y < 12 else ARMOR_TRIM) if d >= 6.8
-                            else OUTLINE if d >= 5.2 else EMBER_CORE if d >= 3.5 else EMBER_BRIGHT if d >= 2.0 else EMBER_WHITE)
+            dx = abs(x - 23.5)
+            dy = abs(y - 11.5)
+            diamond_dist = dx + dy * 1.1
+
+            if diamond_dist <= 9.5 and dy <= 7.5:
+                if diamond_dist >= 8.2 or dy >= 6.6:
+                    ep[x, y] = OUTLINE
+                elif diamond_dist >= 6.8:
+                    ep[x, y] = ARMOR_HI if y < 12 else ARMOR_TRIM
+                elif diamond_dist >= 5.2:
+                    ep[x, y] = OUTLINE
+                elif diamond_dist >= 3.5:
+                    ep[x, y] = EMBER_CORE
+                elif diamond_dist >= 2.0:
+                    ep[x, y] = EMBER_BRIGHT
+                else:
+                    ep[x, y] = EMBER_WHITE
             elif 9.5 < dx <= 22.5:
-                yt, yb = 4 + int((dx - 9.5) * 0.32), 19 - int((dx - 9.5) * 0.48)
-                if yt <= y <= yb:
-                    ep[x, y] = (OUTLINE if y in (yt, yb) or dx >= 21.5 else ARMOR_SPEC if y == yt + 1 else ARMOR_SHAD if y == yb - 1
-                                else (ION_CORE if dx < 18.5 else ARMOR_TRIM) if y in (11, 12) else ARMOR_PLATE)
+                wing_top = 4 + int((dx - 9.5) * 0.32)
+                wing_bottom = 19 - int((dx - 9.5) * 0.48)
+                if wing_top <= y <= wing_bottom:
+                    if y in (wing_top, wing_bottom) or dx >= 21.5:
+                        ep[x, y] = OUTLINE
+                    elif y == wing_top + 1:
+                        ep[x, y] = ARMOR_SPEC
+                    elif y == wing_bottom - 1:
+                        ep[x, y] = ARMOR_SHAD
+                    elif y in (11, 12):
+                        ep[x, y] = ION_CORE if dx < 18.5 else ARMOR_TRIM
+                    else:
+                        ep[x, y] = ARMOR_PLATE
+
     save_2x(emblem, "emblem_ember_convoy.png")
 
 
 if __name__ == "__main__":
-    bake_panels(); bake_buttons(); bake_signature_hardware(); bake_icons()
+    bake_panels()
+    bake_buttons()
+    bake_signature_hardware()
+    bake_icons()
     print(f"Baked {len(list(OUT_DIR.glob('*.png')))} High-bit UI pixel assets into {OUT_DIR}")

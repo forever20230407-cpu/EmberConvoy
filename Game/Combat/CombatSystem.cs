@@ -9,26 +9,44 @@ using ConvoyArena.Rendering;
 
 namespace ConvoyArena.Combat;
 
+/// <summary>
+/// 战斗结算系统：负责武器索敌开火、车体撞击击飞、弹道命中、酸液腐蚀、废铁磁吸及特效池维护。
+/// </summary>
 public sealed class CombatSystem
 {
-    public const int MaxProjectiles = 320, MaxScraps = 300, MaxAcidPools = 40, MaxEffects = 200;
+    public const int MaxProjectiles = 320;
+    public const int MaxScraps = 300;
+    public const int MaxAcidPools = 40;
+    public const int MaxEffects = 200;
 
-    public ProjectileEntity[] Projectiles { get; } = Pool<ProjectileEntity>(MaxProjectiles);
-    public ScrapDropEntity[] Scraps { get; } = Pool<ScrapDropEntity>(MaxScraps);
-    public AcidPoolEntity[] AcidPools { get; } = Pool<AcidPoolEntity>(MaxAcidPools);
-    public VisualEffectEntity[] Effects { get; } = Pool<VisualEffectEntity>(MaxEffects);
+    public ProjectileEntity[] Projectiles { get; } = CreatePool<ProjectileEntity>(MaxProjectiles);
+    public ScrapDropEntity[] Scraps { get; } = CreatePool<ScrapDropEntity>(MaxScraps);
+    public AcidPoolEntity[] AcidPools { get; } = CreatePool<AcidPoolEntity>(MaxAcidPools);
+    public VisualEffectEntity[] Effects { get; } = CreatePool<VisualEffectEntity>(MaxEffects);
 
-    private readonly List<int> _queryBuf = new(96), _aoeBuf = new(96), _chainBuf = new(32);
+    private readonly List<int> _queryBuffer = new(96);
+    private readonly List<int> _aoeBuffer = new(96);
+    private readonly List<int> _chainBuffer = new(32);
     private readonly HashSet<int> _chainVisited = new(8);
-    private readonly bool[] _aliveSnap = new bool[16];
-    private int _effectCursor, _acidCursor;
+    private readonly bool[] _aliveSnapshot = new bool[16];
+
+    private int _effectCursor;
+    private int _acidCursor;
     private float _acidTickTimer;
 
     public event Action<float>? OnShakeRequested;
     public event Action<Vector2, bool, bool>? OnRamImpactAudio;
     public event Action<Vector2>? OnShockwaveAudio;
 
-    private static T[] Pool<T>(int n) where T : new() { var a = new T[n]; for (int i = 0; i < n; i++) a[i] = new(); return a; }
+    private static T[] CreatePool<T>(int capacity) where T : new()
+    {
+        var pool = new T[capacity];
+        for (int i = 0; i < capacity; i++)
+        {
+            pool[i] = new T();
+        }
+        return pool;
+    }
 
     public void ClearForWaveStart()
     {
@@ -36,347 +54,990 @@ public sealed class CombatSystem
         for (int i = 0; i < MaxScraps; i++) Scraps[i].Active = false;
         for (int i = 0; i < MaxAcidPools; i++) AcidPools[i].Active = false;
         for (int i = 0; i < MaxEffects; i++) Effects[i].Active = false;
+
         _acidTickTimer = 0f;
     }
 
-    public void HandleEnemyKilled(EnemyEntity e, Vector2 killDir, ConvoyController convoy, GroundDecalLayer decals)
+    public void HandleEnemyKilled(EnemyEntity enemy, Vector2 killDir, ConvoyController convoy, GroundDecalLayer decals)
     {
-        convoy.AddNitro(e.Spec.NitroOnKill);
-        decals.AddSplat(e.Position, e.Radius * 0.95f, e.Kind == EnemyKind.Boomer ? new(0.14f, 0.11f, 0.09f, 0.48f) : new(0.24f, 0.36f, 0.14f, 0.42f), 14f);
-        if (GD.Randf() <= e.Spec.ScrapDropChance) SpawnScrapDrop(e.Position, e.Spec.ScrapDrop, killDir);
+        convoy.AddNitro(enemy.Spec.NitroOnKill);
+
+        Color splatColor = enemy.Kind == EnemyKind.Boomer
+            ? new Color(0.14f, 0.11f, 0.09f, 0.48f)
+            : new Color(0.24f, 0.36f, 0.14f, 0.42f);
+        decals.AddSplat(enemy.Position, enemy.Radius * 0.95f, splatColor, 14f);
+
+        if (GD.Randf() <= enemy.Spec.ScrapDropChance)
+        {
+            SpawnScrapDrop(enemy.Position, enemy.Spec.ScrapDrop, killDir);
+        }
     }
 
-    public void HandleBoomerDetonated(Vector2 pos, float r, float enemyDmg, float convoyDmg, ConvoyController convoy, EnemySystem enemies, GroundDecalLayer decals)
+    public void HandleBoomerDetonated(
+        Vector2 position,
+        float radius,
+        float enemyDamage,
+        float convoyDamage,
+        ConvoyController convoy,
+        EnemySystem enemies,
+        GroundDecalLayer decals)
     {
-        TriggerExplosion(pos, r, enemyDmg, enemies, decals, new(1f, 0.42f, 0.14f, 0.95f));
-        OnShockwaveAudio?.Invoke(pos); OnShakeRequested?.Invoke(0.32f);
-        SpawnFloatingText(pos, "油罐自爆!", new(1f, 0.56f, 0.18f));
+        TriggerExplosion(position, radius, enemyDamage, enemies, decals, new Color(1f, 0.42f, 0.14f, 0.95f));
+        OnShockwaveAudio?.Invoke(position);
+        OnShakeRequested?.Invoke(0.32f);
+        SpawnFloatingText(position, "油罐自爆!", new Color(1f, 0.56f, 0.18f));
+
         for (int i = 0; i < convoy.Units.Count; i++)
         {
-            var u = convoy.Units[i];
-            float hr = r + u.Spec.CollisionRadius * 0.5f;
-            if (u.IsAlive && u.Position.DistanceSquaredTo(pos) <= hr * hr)
-                u.ApplyDamage((u.IsMainTractor || u.CarriageType == CarriageType.Saw) ? convoyDmg * 0.55f : convoyDmg);
+            ConvoyUnit unit = convoy.Units[i];
+            if (!unit.IsAlive)
+            {
+                continue;
+            }
+
+            float hitRadius = radius + unit.Spec.CollisionRadius * 0.5f;
+            if (unit.Position.DistanceSquaredTo(position) <= hitRadius * hitRadius)
+            {
+                bool isArmoredRammer = unit.IsMainTractor || unit.CarriageType == CarriageType.Saw;
+                float actualDamage = isArmoredRammer ? convoyDamage * 0.55f : convoyDamage;
+                unit.ApplyDamage(actualDamage);
+            }
         }
     }
 
     public void HandleSpitterFired(Vector2 origin, Vector2 targetPos, float damage)
     {
-        float t = Mathf.Clamp(origin.DistanceTo(targetPos) / 230f, 0.35f, 1.0f);
-        SpawnProjectile(true, ProjectileKind.AcidGlob, origin, (targetPos - origin) / t, damage, 4.5f, 40f, t, new(0.54f, 1f, 0.24f), targetPos: targetPos);
+        float flightTime = Mathf.Clamp(origin.DistanceTo(targetPos) / 230f, 0.35f, 1.0f);
+        Vector2 velocity = (targetPos - origin) / flightTime;
+
+        SpawnProjectile(
+            isEnemy: true,
+            kind: ProjectileKind.AcidGlob,
+            position: origin,
+            velocity: velocity,
+            damage: damage,
+            radius: 4.5f,
+            splashRadius: 40f,
+            maxLife: flightTime,
+            color: new Color(0.54f, 1f, 0.24f),
+            targetPos: targetPos);
     }
 
     public int CollectAllRemainingScrap(ConvoyController convoy)
     {
-        int total = 0;
-        for (int i = 0; i < MaxScraps; i++) if (Scraps[i].Active) { total += Scraps[i].Value; Scraps[i].Active = false; }
-        convoy.Scrap += total;
-        return total;
+        int totalValue = 0;
+        for (int i = 0; i < MaxScraps; i++)
+        {
+            if (Scraps[i].Active)
+            {
+                totalValue += Scraps[i].Value;
+                Scraps[i].Active = false;
+            }
+        }
+
+        convoy.Scrap += totalValue;
+        return totalValue;
     }
 
-    public void Update(ConvoyController convoy, EnemySystem enemies, ArenaBounds arena, GroundDecalLayer decals, float dt)
+    /// <summary>
+    /// 推进单帧全部战斗交互并在帧末检测是否有车厢损毁。
+    /// </summary>
+    public void Update(ConvoyController convoy, EnemySystem enemies, ArenaBounds arena, GroundDecalLayer decals, float deltaTime)
     {
-        for (int i = 0, n = Mathf.Min(convoy.Units.Count, _aliveSnap.Length); i < n; i++) _aliveSnap[i] = convoy.Units[i].IsAlive;
-        UpdateConvoyWeapons(convoy, enemies, dt);
+        int snapshotCount = Mathf.Min(convoy.Units.Count, _aliveSnapshot.Length);
+        for (int i = 0; i < snapshotCount; i++)
+        {
+            _aliveSnapshot[i] = convoy.Units[i].IsAlive;
+        }
+
+        UpdateConvoyWeapons(convoy, enemies, deltaTime);
         UpdateVehicleEnemyCollisions(convoy, enemies);
-        UpdateProjectiles(enemies, arena, decals, dt);
-        UpdateAcidPools(convoy, dt);
-        UpdateScraps(convoy, arena, dt);
-        for (int i = 0; i < MaxEffects; i++) if (Effects[i].Active && (Effects[i].Age += dt) >= Effects[i].Duration) Effects[i].Active = false;
-        convoy.NotifyPotentialUnitDeaths(_aliveSnap);
+        UpdateProjectiles(enemies, arena, decals, deltaTime);
+        UpdateAcidPools(convoy, deltaTime);
+        UpdateScraps(convoy, arena, deltaTime);
+        UpdateEffects(deltaTime);
+
+        convoy.NotifyPotentialUnitDeaths(_aliveSnapshot);
     }
 
-    private void UpdateConvoyWeapons(ConvoyController convoy, EnemySystem enemies, float dt)
+    private void UpdateConvoyWeapons(ConvoyController convoy, EnemySystem enemies, float deltaTime)
     {
         for (int i = 0; i < convoy.Units.Count; i++)
         {
-            var u = convoy.Units[i];
-            if (!u.IsAlive) continue;
-            u.FireCooldown = Mathf.Max(0f, u.FireCooldown - dt);
-            int tIdx = enemies.FindNearestEnemy(u.Position, u.Spec.WeaponRange);
-            if (tIdx < 0) { u.TurretAngle = Mathf.LerpAngle(u.TurretAngle, u.Angle, 5f * dt); continue; }
-            u.TurretAngle = Mathf.LerpAngle(u.TurretAngle, (enemies.Enemies[tIdx].Position - u.Position).Angle(), 15f * dt);
-            if (u.FireCooldown > 0f) continue;
-            u.FireCooldown = Mathf.Max(0.06f, u.Spec.FireInterval / Mathf.Max(0.5f, u.BuffFireRateMul));
-            u.TurretRecoil = 2.6f;
-            FireUnitWeapon(u, tIdx, enemies);
+            ConvoyUnit unit = convoy.Units[i];
+            if (!unit.IsAlive)
+            {
+                continue;
+            }
+
+            unit.FireCooldown = Mathf.Max(0f, unit.FireCooldown - deltaTime);
+
+            int targetIndex = enemies.FindNearestEnemy(unit.Position, unit.Spec.WeaponRange);
+            if (targetIndex < 0)
+            {
+                unit.TurretAngle = Mathf.LerpAngle(unit.TurretAngle, unit.Angle, 5f * deltaTime);
+                continue;
+            }
+
+            float aimAngle = (enemies.Enemies[targetIndex].Position - unit.Position).Angle();
+            unit.TurretAngle = Mathf.LerpAngle(unit.TurretAngle, aimAngle, 15f * deltaTime);
+
+            if (unit.FireCooldown > 0f)
+            {
+                continue;
+            }
+
+            float effectiveFireRate = Mathf.Max(0.5f, unit.BuffFireRateMul);
+            unit.FireCooldown = Mathf.Max(0.06f, unit.Spec.FireInterval / effectiveFireRate);
+            unit.TurretRecoil = 2.6f;
+            FireUnitWeapon(unit, targetIndex, enemies);
         }
     }
 
-    private void FireUnitWeapon(ConvoyUnit u, int tIdx, EnemySystem enemies)
+    private void FireUnitWeapon(ConvoyUnit unit, int targetIndex, EnemySystem enemies)
     {
-        var target = enemies.Enemies[tIdx];
-        Vector2 muzzle = u.GetMuzzleWorldPos(), delta = target.Position - muzzle;
-        Vector2 dir = delta.LengthSquared() > 1f ? delta.Normalized() : Vector2.FromAngle(u.TurretAngle);
-        float ang = dir.Angle(), dmg = u.Spec.BaseDamage;
-        bool burn = u.BuffElementLevel >= 1, chain = u.BuffElementLevel >= 2;
+        EnemyEntity target = enemies.Enemies[targetIndex];
+        Vector2 muzzle = unit.GetMuzzleWorldPos();
+        Vector2 toTarget = target.Position - muzzle;
+        Vector2 aimDir = toTarget.LengthSquared() > 1f
+            ? toTarget.Normalized()
+            : Vector2.FromAngle(unit.TurretAngle);
 
-        AllocEffect(EffectKind.MuzzleFlash, muzzle, muzzle, 5.5f, 0f, 0f, 0.06f, u.Spec.AccentColor);
-        switch (u.Spec.Weapon)
+        float aimAngle = aimDir.Angle();
+        float damage = unit.Spec.BaseDamage;
+        bool applyBurn = unit.BuffElementLevel >= 1;
+        bool applyChain = unit.BuffElementLevel >= 2;
+
+        AllocateEffect(EffectKind.MuzzleFlash, muzzle, muzzle, 5.5f, 0f, 0f, 0.06f, unit.Spec.AccentColor);
+
+        switch (unit.Spec.Weapon)
         {
             case WeaponPattern.MainFlak or WeaponPattern.SawFlak:
-                FireFan(ProjectileKind.Pellet, muzzle, ang, 2, 0.11f, 440f, dmg, 3.2f, 0f, 0.45f, new(1f, 0.78f, 0.34f), burn, chain); break;
+                FireProjectileFan(
+                    ProjectileKind.Pellet, muzzle, aimAngle, count: 2, spreadRad: 0.11f, speed: 440f,
+                    damage, radius: 3.2f, splashRadius: 0f, life: 0.45f,
+                    new Color(1f, 0.78f, 0.34f), applyBurn, applyChain);
+                break;
+
             case WeaponPattern.SawShock:
-                FireFan(ProjectileKind.Pellet, muzzle, ang, 3, 0.14f, 460f, dmg, 3.8f, 28f, 0.50f, new(1f, 0.58f, 0.22f), burn, chain); break;
+                FireProjectileFan(
+                    ProjectileKind.Pellet, muzzle, aimAngle, count: 3, spreadRad: 0.14f, speed: 460f,
+                    damage, radius: 3.8f, splashRadius: 28f, life: 0.50f,
+                    new Color(1f, 0.58f, 0.22f), applyBurn, applyChain);
+                break;
+
             case WeaponPattern.SawMortar:
-                float ft = Mathf.Clamp(muzzle.DistanceTo(target.Position) / 260f, 0.30f, 0.85f);
-                SpawnProjectile(false, ProjectileKind.MortarShell, muzzle, (target.Position - muzzle) / ft, dmg, 5.5f, 72f, ft, new(1f, 0.48f, 0.18f), burn, targetPos: target.Position); break;
+                float mortarFlightTime = Mathf.Clamp(muzzle.DistanceTo(target.Position) / 260f, 0.30f, 0.85f);
+                Vector2 mortarVelocity = (target.Position - muzzle) / mortarFlightTime;
+                SpawnProjectile(
+                    isEnemy: false,
+                    kind: ProjectileKind.MortarShell,
+                    position: muzzle,
+                    velocity: mortarVelocity,
+                    damage: damage,
+                    radius: 5.5f,
+                    splashRadius: 72f,
+                    maxLife: mortarFlightTime,
+                    color: new Color(1f, 0.48f, 0.18f),
+                    applyBurn: applyBurn,
+                    targetPos: target.Position);
+                break;
+
             case WeaponPattern.TwinMachineGun:
-                Vector2 side = dir.Orthogonal() * 3.5f;
-                for (int s = -1; s <= 1; s += 2) SpawnProjectile(false, ProjectileKind.Bullet, muzzle + side * s, dir * 560f, dmg, 2.8f, 0f, 0.65f, new(1f, 0.94f, 0.55f), burn, chain); break;
+                Vector2 barrelSideOffset = aimDir.Orthogonal() * 3.5f;
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    SpawnProjectile(
+                        isEnemy: false,
+                        kind: ProjectileKind.Bullet,
+                        position: muzzle + barrelSideOffset * side,
+                        velocity: aimDir * 560f,
+                        damage: damage,
+                        radius: 2.8f,
+                        splashRadius: 0f,
+                        maxLife: 0.65f,
+                        color: new Color(1f, 0.94f, 0.55f),
+                        applyBurn: applyBurn,
+                        applyChainLightning: applyChain);
+                }
+                break;
+
             case WeaponPattern.GatlingFan:
-                FireFan(ProjectileKind.Bullet, muzzle, ang, 3, 0.085f, 610f, dmg, 3.0f, 0f, 0.68f, new(0.86f, 1f, 0.48f), burn, chain, 0.025f); break;
+                FireProjectileFan(
+                    ProjectileKind.Bullet, muzzle, aimAngle, count: 3, spreadRad: 0.085f, speed: 610f,
+                    damage, radius: 3.0f, splashRadius: 0f, life: 0.68f,
+                    new Color(0.86f, 1f, 0.48f), applyBurn, applyChain, jitterRad: 0.025f);
+                break;
+
             case WeaponPattern.LaserMissile:
-                Vector2 end = muzzle + dir * u.Spec.WeaponRange;
-                SpawnBeam(muzzle, end, new(0.38f, 0.96f, 1f, 0.95f), 4.5f, 0.16f);
-                DamageEnemiesAlongLine(muzzle, end, 14f, dmg, burn, enemies);
-                if (chain) TriggerChainLightning(tIdx, dmg * 0.45f, 2, enemies);
-                FireFan(ProjectileKind.Missile, muzzle, ang, 2, 0.42f, 320f, dmg * 0.85f, 4.2f, 46f, 1.35f, new(1f, 0.52f, 0.24f), burn, chain, homing: true); break;
-            case WeaponPattern.ArcZap: FireBeam(muzzle, tIdx, target.Position, dir, dmg, new(1f, 0.88f, 0.32f, 0.95f), 2.6f, 0.13f, burn, true, chain ? 2 : 0, 0.55f, enemies); break;
-            case WeaponPattern.EmpPulse: FirePulse(u.Position, 16f, u.Spec.WeaponRange * 0.72f, new(0.44f, 0.94f, 1f, 0.88f), 4.2f, 0.34f, dmg, burn, 90f, enemies); break;
+                Vector2 laserEnd = muzzle + aimDir * unit.Spec.WeaponRange;
+                SpawnBeam(muzzle, laserEnd, new Color(0.38f, 0.96f, 1f, 0.95f), 4.5f, 0.16f);
+                DamageEnemiesAlongLine(muzzle, laserEnd, halfWidth: 14f, damage, applyBurn, enemies);
+
+                if (applyChain)
+                {
+                    TriggerChainLightning(targetIndex, damage * 0.45f, jumps: 2, enemies);
+                }
+
+                FireProjectileFan(
+                    ProjectileKind.Missile, muzzle, aimAngle, count: 2, spreadRad: 0.42f, speed: 320f,
+                    damage * 0.85f, radius: 4.2f, splashRadius: 46f, life: 1.35f,
+                    new Color(1f, 0.52f, 0.24f), applyBurn, applyChain, homing: true);
+                break;
+
+            case WeaponPattern.ArcZap:
+                FireTargetedBeam(
+                    muzzle, targetIndex, target.Position, aimDir, damage,
+                    new Color(1f, 0.88f, 0.32f, 0.95f), width: 2.6f, duration: 0.13f,
+                    ignite: applyBurn, slow: true, chainJumps: applyChain ? 2 : 0, chainDamageMul: 0.55f, enemies);
+                break;
+
+            case WeaponPattern.EmpPulse:
+                FireRadialPulse(
+                    unit.Position, startRadius: 16f, endRadius: unit.Spec.WeaponRange * 0.72f,
+                    new Color(0.44f, 0.94f, 1f, 0.88f), width: 4.2f, duration: 0.34f,
+                    damage, ignite: applyBurn, knockback: 90f, enemies);
+                break;
+
             case WeaponPattern.PlasmaOverload:
-                SpawnExplosionFlash(u.Position, 16f, u.Spec.WeaponRange * 0.40f, new(0.32f, 0.96f, 0.86f, 0.38f), 0.24f);
-                FirePulse(u.Position, 20f, u.Spec.WeaponRange * 0.78f, new(0.35f, 1f, 0.86f, 0.94f), 5.5f, 0.38f, dmg, true, 185f, enemies); break;
-            case WeaponPattern.MedicBeam: FireBeam(muzzle, tIdx, target.Position, dir, dmg, new(0.36f, 1f, 0.74f, 0.92f), 2.4f, 0.13f, burn, false, 0, 0f, enemies); break;
-            case WeaponPattern.BurnBeam: FireBeam(muzzle, tIdx, target.Position, dir, dmg, new(0.45f, 1f, 0.82f, 0.95f), 3.4f, 0.16f, true, false, 1, 0.40f, enemies); break;
-            case WeaponPattern.PrismChain: FireBeam(muzzle, tIdx, target.Position, dir, dmg, new(0.62f, 1f, 0.90f, 0.96f), 4.0f, 0.18f, true, false, 3, 0.70f, enemies); break;
+                SpawnExplosionFlash(
+                    unit.Position, 16f, unit.Spec.WeaponRange * 0.40f,
+                    new Color(0.32f, 0.96f, 0.86f, 0.38f), 0.24f);
+                FireRadialPulse(
+                    unit.Position, startRadius: 20f, endRadius: unit.Spec.WeaponRange * 0.78f,
+                    new Color(0.35f, 1f, 0.86f, 0.94f), width: 5.5f, duration: 0.38f,
+                    damage, ignite: true, knockback: 185f, enemies);
+                break;
+
+            case WeaponPattern.MedicBeam:
+                FireTargetedBeam(
+                    muzzle, targetIndex, target.Position, aimDir, damage,
+                    new Color(0.36f, 1f, 0.74f, 0.92f), width: 2.4f, duration: 0.13f,
+                    ignite: applyBurn, slow: false, chainJumps: 0, chainDamageMul: 0f, enemies);
+                break;
+
+            case WeaponPattern.BurnBeam:
+                FireTargetedBeam(
+                    muzzle, targetIndex, target.Position, aimDir, damage,
+                    new Color(0.45f, 1f, 0.82f, 0.95f), width: 3.4f, duration: 0.16f,
+                    ignite: true, slow: false, chainJumps: 1, chainDamageMul: 0.40f, enemies);
+                break;
+
+            case WeaponPattern.PrismChain:
+                FireTargetedBeam(
+                    muzzle, targetIndex, target.Position, aimDir, damage,
+                    new Color(0.62f, 1f, 0.90f, 0.96f), width: 4.0f, duration: 0.18f,
+                    ignite: true, slow: false, chainJumps: 3, chainDamageMul: 0.70f, enemies);
+                break;
         }
     }
 
-    private void FireFan(ProjectileKind kind, Vector2 muzzle, float ang, int count, float spread, float spd, float dmg, float r, float splash, float life, Color col, bool burn, bool chain, float jitter = 0f, bool homing = false)
+    private void FireProjectileFan(
+        ProjectileKind kind,
+        Vector2 muzzle,
+        float centerAngle,
+        int count,
+        float spreadRad,
+        float speed,
+        float damage,
+        float radius,
+        float splashRadius,
+        float life,
+        Color color,
+        bool burn,
+        bool chain,
+        float jitterRad = 0f,
+        bool homing = false)
     {
-        for (int k = -1; k <= 1; k += count == 2 ? 2 : 1)
+        int step = count == 2 ? 2 : 1;
+        for (int k = -1; k <= 1; k += step)
         {
-            float a = ang + k * spread + (jitter > 0f ? (float)GD.RandRange(-jitter, jitter) : 0f);
-            SpawnProjectile(false, kind, muzzle, Vector2.FromAngle(a) * spd, dmg, r, splash, life, col, burn, chain, homing);
+            float jitterOffset = jitterRad > 0f ? (float)GD.RandRange(-jitterRad, jitterRad) : 0f;
+            float angle = centerAngle + k * spreadRad + jitterOffset;
+
+            SpawnProjectile(
+                isEnemy: false,
+                kind: kind,
+                position: muzzle,
+                velocity: Vector2.FromAngle(angle) * speed,
+                damage: damage,
+                radius: radius,
+                splashRadius: splashRadius,
+                maxLife: life,
+                color: color,
+                applyBurn: burn,
+                applyChainLightning: chain,
+                homing: homing);
         }
     }
 
-    private void FireBeam(Vector2 muzzle, int tIdx, Vector2 tPos, Vector2 dir, float dmg, Color col, float w, float dur, bool ignite, bool slow, int jumps, float chainMul, EnemySystem enemies)
+    private void FireTargetedBeam(
+        Vector2 muzzle,
+        int targetIndex,
+        Vector2 targetPos,
+        Vector2 aimDir,
+        float damage,
+        Color color,
+        float width,
+        float duration,
+        bool ignite,
+        bool slow,
+        int chainJumps,
+        float chainDamageMul,
+        EnemySystem enemies)
     {
-        SpawnBeam(muzzle, tPos, col, w, dur);
-        enemies.ApplyDamage(tIdx, dmg, ignite, slow, dir);
-        if (jumps > 0) TriggerChainLightning(tIdx, dmg * chainMul, jumps, enemies);
+        SpawnBeam(muzzle, targetPos, color, width, duration);
+        enemies.ApplyDamage(targetIndex, damage, ignite, slow, aimDir);
+
+        if (chainJumps > 0)
+        {
+            TriggerChainLightning(targetIndex, damage * chainDamageMul, chainJumps, enemies);
+        }
     }
 
-    private void FirePulse(Vector2 pos, float r0, float r1, Color col, float w, float dur, float dmg, bool ignite, float kb, EnemySystem enemies)
+    private void FireRadialPulse(
+        Vector2 center,
+        float startRadius,
+        float endRadius,
+        Color color,
+        float width,
+        float duration,
+        float damage,
+        bool ignite,
+        float knockback,
+        EnemySystem enemies)
     {
-        SpawnRing(pos, r0, r1, col, w, dur); OnShockwaveAudio?.Invoke(pos);
-        DamageEnemiesInRadius(pos, r1, dmg, ignite, true, kb, enemies);
+        SpawnRing(center, startRadius, endRadius, color, width, duration);
+        OnShockwaveAudio?.Invoke(center);
+        DamageEnemiesInRadius(center, endRadius, damage, ignite, slow: true, knockback, enemies);
     }
 
     private void UpdateVehicleEnemyCollisions(ConvoyController convoy, EnemySystem enemies)
     {
-        for (int vi = 0; vi < convoy.Units.Count; vi++)
+        for (int i = 0; i < convoy.Units.Count; i++)
         {
-            var u = convoy.Units[vi];
-            if (!u.IsAlive) continue;
-            bool whip = u.Spec.IsWhipSpecialist && u.IsWhipCrushing;
-            float crushR = u.Spec.CollisionRadius + (whip ? 14f + (u.Tier - 1) * 4f : 3f);
-
-            enemies.QueryGrid(u.Position, crushR + 16f, _queryBuf);
-            for (int q = 0; q < _queryBuf.Count; q++)
+            ConvoyUnit unit = convoy.Units[i];
+            if (!unit.IsAlive)
             {
-                int eIdx = _queryBuf[q]; var e = enemies.Enemies[eIdx];
-                if (!e.Active || e.IsLaunched) continue;
-                Vector2 delta = e.Position - u.Position;
-                float hitDist = crushR + e.Radius, d2 = delta.LengthSquared();
-                if (d2 > hitDist * hitDist) continue;
+                continue;
+            }
 
-                Vector2 n = d2 > 0.01f ? delta / Mathf.Sqrt(d2) : Vector2.FromAngle(u.Angle);
-                float closing = Mathf.Max(0f, (u.Velocity - e.Velocity).Dot(n));
-                if (whip || (u.IsMainTractor && closing >= 52f) || (u.Spec.IsWhipSpecialist && closing >= 68f) || (convoy.IsNitroActive && closing >= 58f))
-                {
-                    float ramDmg = u.Spec.RamDamage * Mathf.Clamp(closing / 120f, 0.75f, 1.85f) * (whip ? 1.45f : 1f) * (convoy.IsNitroActive ? 1.30f : 1f);
-                    bool fatal = e.Hp <= ramDmg;
-                    enemies.ApplyDamage(eIdx, ramDmg, u.BuffElementLevel >= 1, hitDir: n);
-                    float kSpd = (u.Spec.RamKnockback / Mathf.Max(0.6f, e.Mass)) * (convoy.IsNitroActive ? 1.25f : 1f);
-                    enemies.LaunchEnemy(eIdx, (n + u.Velocity.Normalized() * 0.55f).Normalized() * kSpd, (float)GD.RandRange(125, 195), (float)GD.RandRange(-16, 16));
-                    u.BounceVelZ = Mathf.Max(u.BounceVelZ, 26f);
-                    OnRamImpactAudio?.Invoke(e.Position, e.Kind == EnemyKind.Brute || whip, fatal);
-                    OnShakeRequested?.Invoke(e.Kind == EnemyKind.Brute ? 0.24f : whip ? 0.14f : 0.09f);
-                    if (e.Kind == EnemyKind.Brute && !fatal && e.DamageCooldown <= 0f) { e.DamageCooldown = 0.60f; u.ApplyDamage(e.ContactDamage * 0.45f); }
-                }
-                else if (e.DamageCooldown <= 0f) { e.DamageCooldown = 0.65f; u.ApplyDamage(e.ContactDamage); e.Position += n * 6f; }
+            bool isWhipCrushing = unit.Spec.IsWhipSpecialist && unit.IsWhipCrushing;
+            float extraRadius = isWhipCrushing ? 14f + (unit.Tier - 1) * 4f : 3f;
+            float crushRadius = unit.Spec.CollisionRadius + extraRadius;
+
+            enemies.QueryGrid(unit.Position, crushRadius + 16f, _queryBuffer);
+            for (int q = 0; q < _queryBuffer.Count; q++)
+            {
+                int enemyIndex = _queryBuffer[q];
+                TryResolveUnitEnemyCollision(unit, enemyIndex, crushRadius, isWhipCrushing, convoy.IsNitroActive, enemies);
             }
         }
     }
 
-    private void UpdateProjectiles(EnemySystem enemies, ArenaBounds arena, GroundDecalLayer decals, float dt)
+    private void TryResolveUnitEnemyCollision(
+        ConvoyUnit unit,
+        int enemyIndex,
+        float crushRadius,
+        bool isWhipCrushing,
+        bool isNitroActive,
+        EnemySystem enemies)
+    {
+        EnemyEntity enemy = enemies.Enemies[enemyIndex];
+        if (!enemy.Active || enemy.IsLaunched)
+        {
+            return;
+        }
+
+        Vector2 delta = enemy.Position - unit.Position;
+        float hitDistance = crushRadius + enemy.Radius;
+        float distanceSq = delta.LengthSquared();
+
+        if (distanceSq > hitDistance * hitDistance)
+        {
+            return;
+        }
+
+        Vector2 hitNormal = distanceSq > 0.01f
+            ? delta / Mathf.Sqrt(distanceSq)
+            : Vector2.FromAngle(unit.Angle);
+
+        float closingSpeed = Mathf.Max(0f, (unit.Velocity - enemy.Velocity).Dot(hitNormal));
+        bool canRam = isWhipCrushing
+            || (unit.IsMainTractor && closingSpeed >= 52f)
+            || (unit.Spec.IsWhipSpecialist && closingSpeed >= 68f)
+            || (isNitroActive && closingSpeed >= 58f);
+
+        if (canRam)
+        {
+            ApplyRamImpact(unit, enemyIndex, enemy, hitNormal, closingSpeed, isWhipCrushing, isNitroActive, enemies);
+        }
+        else if (enemy.DamageCooldown <= 0f)
+        {
+            enemy.DamageCooldown = 0.65f;
+            unit.ApplyDamage(enemy.ContactDamage);
+            enemy.Position += hitNormal * 6f;
+        }
+    }
+
+    private void ApplyRamImpact(
+        ConvoyUnit unit,
+        int enemyIndex,
+        EnemyEntity enemy,
+        Vector2 hitNormal,
+        float closingSpeed,
+        bool isWhipCrushing,
+        bool isNitroActive,
+        EnemySystem enemies)
+    {
+        float speedScale = Mathf.Clamp(closingSpeed / 120f, 0.75f, 1.85f);
+        float whipMultiplier = isWhipCrushing ? 1.45f : 1f;
+        float nitroDmgMultiplier = isNitroActive ? 1.30f : 1f;
+        float ramDamage = unit.Spec.RamDamage * speedScale * whipMultiplier * nitroDmgMultiplier;
+
+        bool isFatal = enemy.Hp <= ramDamage;
+
+        float nitroKbMultiplier = isNitroActive ? 1.25f : 1f;
+        float knockbackSpeed = (unit.Spec.RamKnockback / Mathf.Max(0.6f, enemy.Mass)) * nitroKbMultiplier;
+        Vector2 launchDir = (hitNormal + unit.Velocity.Normalized() * 0.55f).Normalized();
+
+        // 先设置浮空状态再结算伤害，确保被撞飞的非自爆怪在落地时再结算死亡。
+        enemies.LaunchEnemy(
+            enemyIndex,
+            launchDir * knockbackSpeed,
+            (float)GD.RandRange(125, 195),
+            (float)GD.RandRange(-16, 16));
+        enemies.ApplyDamage(enemyIndex, ramDamage, ignite: unit.BuffElementLevel >= 1, hitDir: hitNormal);
+
+        unit.BounceVelZ = Mathf.Max(unit.BounceVelZ, 26f);
+
+        bool isHeavyImpact = enemy.Kind == EnemyKind.Brute || isWhipCrushing;
+        OnRamImpactAudio?.Invoke(enemy.Position, isHeavyImpact, isFatal);
+
+        float shakeAmount = enemy.Kind == EnemyKind.Brute ? 0.24f : isWhipCrushing ? 0.14f : 0.09f;
+        OnShakeRequested?.Invoke(shakeAmount);
+
+        if (enemy.Kind == EnemyKind.Brute && !isFatal && enemy.DamageCooldown <= 0f)
+        {
+            enemy.DamageCooldown = 0.60f;
+            unit.ApplyDamage(enemy.ContactDamage * 0.45f);
+        }
+    }
+
+    private void UpdateProjectiles(EnemySystem enemies, ArenaBounds arena, GroundDecalLayer decals, float deltaTime)
     {
         for (int i = 0; i < MaxProjectiles; i++)
         {
-            var p = Projectiles[i];
-            if (!p.Active) continue;
-            p.Life += dt;
-            if (!p.IsEnemy && p.Homing && enemies.FindNearestEnemy(p.Position, 260f) is >= 0 and var near)
-                p.Velocity = p.Velocity.Lerp((enemies.Enemies[near].Position - p.Position).Normalized() * p.Velocity.Length(), 7.5f * dt);
-
-            p.Position += p.Velocity * dt;
-            if (p.Life >= p.MaxLife)
+            ProjectileEntity projectile = Projectiles[i];
+            if (!projectile.Active)
             {
-                if (p.Kind == ProjectileKind.AcidGlob) { SpawnAcidPool(p.TargetPos, p.SplashRadius, p.Damage); SpawnRing(p.TargetPos, 6f, p.SplashRadius, new(0.55f, 1f, 0.24f, 0.72f), 2.4f, 0.28f); }
-                else if (p.Kind == ProjectileKind.MortarShell) { TriggerExplosion(p.Position, p.SplashRadius, p.Damage, enemies, decals, new(1f, 0.52f, 0.16f, 0.94f), p.ApplyBurn); OnShockwaveAudio?.Invoke(p.Position); OnShakeRequested?.Invoke(0.20f); }
-                p.Active = false; continue;
+                continue;
             }
-            if (p.IsEnemy || p.Kind == ProjectileKind.MortarShell) continue;
-            if (arena.IsOutside(p.Position, -24f)) { p.Active = false; continue; }
 
-            enemies.QueryGrid(p.Position, p.Radius + 16f, _queryBuf);
-            for (int q = 0; q < _queryBuf.Count; q++)
-            {
-                int eIdx = _queryBuf[q]; var e = enemies.Enemies[eIdx];
-                float r = p.Radius + e.Radius;
-                if (!e.Active || p.Position.DistanceSquaredTo(e.Position) > r * r) continue;
-                if (p.SplashRadius > 1f) TriggerExplosion(p.Position, p.SplashRadius, p.Damage, enemies, decals, p.Color, p.ApplyBurn);
-                else { enemies.ApplyDamage(eIdx, p.Damage, p.ApplyBurn, hitDir: p.Velocity.Normalized()); if (p.ApplyChainLightning) TriggerChainLightning(eIdx, p.Damage * 0.45f, 2, enemies); }
-                p.Active = false; break;
-            }
+            UpdateSingleProjectile(projectile, enemies, arena, decals, deltaTime);
         }
     }
 
-    private void UpdateAcidPools(ConvoyController convoy, float dt)
+    private void UpdateSingleProjectile(
+        ProjectileEntity projectile,
+        EnemySystem enemies,
+        ArenaBounds arena,
+        GroundDecalLayer decals,
+        float deltaTime)
     {
-        bool tick = (_acidTickTimer -= dt) <= 0f;
-        if (tick) _acidTickTimer = 0.45f;
+        projectile.Life += deltaTime;
+
+        if (!projectile.IsEnemy && projectile.Homing)
+        {
+            int nearIndex = enemies.FindNearestEnemy(projectile.Position, 260f);
+            if (nearIndex >= 0)
+            {
+                Vector2 desiredVelocity = (enemies.Enemies[nearIndex].Position - projectile.Position).Normalized()
+                    * projectile.Velocity.Length();
+                projectile.Velocity = projectile.Velocity.Lerp(desiredVelocity, 7.5f * deltaTime);
+            }
+        }
+
+        projectile.Position += projectile.Velocity * deltaTime;
+
+        if (projectile.Life >= projectile.MaxLife)
+        {
+            HandleProjectileExpired(projectile, enemies, decals);
+            projectile.Active = false;
+            return;
+        }
+
+        if (projectile.IsEnemy || projectile.Kind == ProjectileKind.MortarShell)
+        {
+            return;
+        }
+
+        if (arena.IsOutside(projectile.Position, -24f))
+        {
+            projectile.Active = false;
+            return;
+        }
+
+        TryHitEnemyWithProjectile(projectile, enemies, decals);
+    }
+
+    private void HandleProjectileExpired(ProjectileEntity projectile, EnemySystem enemies, GroundDecalLayer decals)
+    {
+        if (projectile.Kind == ProjectileKind.AcidGlob)
+        {
+            SpawnAcidPool(projectile.TargetPos, projectile.SplashRadius, projectile.Damage);
+            SpawnRing(projectile.TargetPos, 6f, projectile.SplashRadius, new Color(0.55f, 1f, 0.24f, 0.72f), 2.4f, 0.28f);
+        }
+        else if (projectile.Kind == ProjectileKind.MortarShell)
+        {
+            TriggerExplosion(
+                projectile.Position,
+                projectile.SplashRadius,
+                projectile.Damage,
+                enemies,
+                decals,
+                new Color(1f, 0.52f, 0.16f, 0.94f),
+                projectile.ApplyBurn);
+            OnShockwaveAudio?.Invoke(projectile.Position);
+            OnShakeRequested?.Invoke(0.20f);
+        }
+    }
+
+    private void TryHitEnemyWithProjectile(ProjectileEntity projectile, EnemySystem enemies, GroundDecalLayer decals)
+    {
+        enemies.QueryGrid(projectile.Position, projectile.Radius + 16f, _queryBuffer);
+
+        for (int q = 0; q < _queryBuffer.Count; q++)
+        {
+            int enemyIndex = _queryBuffer[q];
+            EnemyEntity enemy = enemies.Enemies[enemyIndex];
+            float hitRadius = projectile.Radius + enemy.Radius;
+
+            if (!enemy.CanBeHit || projectile.Position.DistanceSquaredTo(enemy.Position) > hitRadius * hitRadius)
+            {
+                continue;
+            }
+
+            if (projectile.SplashRadius > 1f)
+            {
+                TriggerExplosion(
+                    projectile.Position,
+                    projectile.SplashRadius,
+                    projectile.Damage,
+                    enemies,
+                    decals,
+                    projectile.Color,
+                    projectile.ApplyBurn);
+            }
+            else
+            {
+                enemies.ApplyDamage(
+                    enemyIndex,
+                    projectile.Damage,
+                    ignite: projectile.ApplyBurn,
+                    hitDir: projectile.Velocity.Normalized());
+
+                if (projectile.ApplyChainLightning)
+                {
+                    TriggerChainLightning(enemyIndex, projectile.Damage * 0.45f, jumps: 2, enemies);
+                }
+            }
+
+            projectile.Active = false;
+            break;
+        }
+    }
+
+    private void UpdateAcidPools(ConvoyController convoy, float deltaTime)
+    {
+        _acidTickTimer -= deltaTime;
+        bool shouldTickDamage = _acidTickTimer <= 0f;
+        if (shouldTickDamage)
+        {
+            _acidTickTimer = 0.45f;
+        }
+
         for (int i = 0; i < MaxAcidPools; i++)
         {
-            var pool = AcidPools[i];
-            if (!pool.Active) continue;
-            if ((pool.Age += dt) >= pool.Duration) { pool.Active = false; continue; }
-            if (!tick) continue;
+            AcidPoolEntity pool = AcidPools[i];
+            if (!pool.Active)
+            {
+                continue;
+            }
+
+            pool.Age += deltaTime;
+            if (pool.Age >= pool.Duration)
+            {
+                pool.Active = false;
+                continue;
+            }
+
+            if (!shouldTickDamage)
+            {
+                continue;
+            }
+
             for (int u = 0; u < convoy.Units.Count; u++)
             {
-                var unit = convoy.Units[u];
-                float r = pool.Radius + unit.Spec.CollisionRadius * 0.6f;
-                if (unit.IsAlive && unit.Position.DistanceSquaredTo(pool.Position) <= r * r) unit.ApplyDamage(pool.DamagePerSec * 0.45f);
+                ConvoyUnit unit = convoy.Units[u];
+                if (!unit.IsAlive)
+                {
+                    continue;
+                }
+
+                float hitRadius = pool.Radius + unit.Spec.CollisionRadius * 0.6f;
+                if (unit.Position.DistanceSquaredTo(pool.Position) <= hitRadius * hitRadius)
+                {
+                    unit.ApplyDamage(pool.DamagePerSec * 0.45f);
+                }
             }
         }
     }
 
-    private void UpdateScraps(ConvoyController convoy, ArenaBounds arena, float dt)
+    private void UpdateScraps(ConvoyController convoy, ArenaBounds arena, float deltaTime)
     {
-        float magR = convoy.GetTotalMagnetRadius(), magR2 = magR * magR;
+        float magnetRadius = convoy.GetTotalMagnetRadius();
+        float magnetRadiusSq = magnetRadius * magnetRadius;
+
         for (int i = 0; i < MaxScraps; i++)
         {
-            var s = Scraps[i];
-            if (!s.Active) continue;
-            s.Age += dt; s.Position = arena.ClampPoint(s.Position + s.Velocity * dt, 10f); s.Velocity *= Mathf.Exp(-6.5f * dt);
-            var best = convoy.FindNearestAlive(s.Position, out float bestD2);
-            if (best == null) continue;
-            if (bestD2 <= 26f * 26f)
+            ScrapDropEntity scrap = Scraps[i];
+            if (!scrap.Active)
             {
-                convoy.Scrap += s.Value; s.Active = false;
-                SpawnFloatingText(best.Position + new Vector2(0f, -14f), $"+{s.Value}", new(1f, 0.86f, 0.34f));
+                continue;
             }
-            else if (bestD2 <= magR2)
-                s.Position += (best.Position - s.Position).Normalized() * Mathf.Lerp(170f, 440f, 1f - Mathf.Sqrt(bestD2) / magR) * dt;
+
+            UpdateSingleScrap(scrap, convoy, arena, magnetRadius, magnetRadiusSq, deltaTime);
         }
     }
 
-    private void TriggerExplosion(Vector2 pos, float r, float dmg, EnemySystem enemies, GroundDecalLayer decals, Color col, bool ignite = false)
+    private void UpdateSingleScrap(
+        ScrapDropEntity scrap,
+        ConvoyController convoy,
+        ArenaBounds arena,
+        float magnetRadius,
+        float magnetRadiusSq,
+        float deltaTime)
     {
-        SpawnExplosionFlash(pos, 8f, r, col, 0.24f); SpawnRing(pos, 10f, r * 1.15f, col, 3.6f, 0.28f);
-        decals.AddSplat(pos, r * 0.42f, new(0.10f, 0.08f, 0.07f, 0.35f), 14f);
-        DamageEnemiesInRadius(pos, r, dmg, ignite, false, 180f, enemies);
-    }
+        scrap.Age += deltaTime;
+        scrap.Position = arena.ClampPoint(scrap.Position + scrap.Velocity * deltaTime, 10f);
+        scrap.Velocity *= Mathf.Exp(-6.5f * deltaTime);
 
-    private void DamageEnemiesInRadius(Vector2 center, float radius, float dmg, bool ignite, bool slow, float kb, EnemySystem enemies)
-    {
-        enemies.QueryGrid(center, radius + 16f, _aoeBuf);
-        for (int q = 0; q < _aoeBuf.Count; q++)
+        ConvoyUnit? nearestUnit = convoy.FindNearestAlive(scrap.Position, out float bestDistanceSq);
+        if (nearestUnit == null)
         {
-            int idx = _aoeBuf[q]; var e = enemies.Enemies[idx];
-            if (!e.Active) continue;
-            Vector2 delta = e.Position - center; float r = radius + e.Radius, d2 = delta.LengthSquared();
-            if (d2 > r * r) continue;
-            Vector2 dir = d2 > 0.01f ? delta / Mathf.Sqrt(d2) : Vector2.Right;
-            enemies.ApplyDamage(idx, dmg, ignite, slow, dir);
-            if (kb > 0f && e.Active) enemies.LaunchEnemy(idx, dir * (kb / Mathf.Max(0.7f, e.Mass)), 110f, (float)GD.RandRange(-12, 12));
+            return;
+        }
+
+        if (bestDistanceSq <= 26f * 26f)
+        {
+            convoy.Scrap += scrap.Value;
+            scrap.Active = false;
+            SpawnFloatingText(
+                nearestUnit.Position + new Vector2(0f, -14f),
+                $"+{scrap.Value}",
+                new Color(1f, 0.86f, 0.34f));
+            return;
+        }
+
+        if (bestDistanceSq <= magnetRadiusSq)
+        {
+            float distance = Mathf.Sqrt(bestDistanceSq);
+            float pullFactor = 1f - distance / magnetRadius;
+            float pullSpeed = Mathf.Lerp(170f, 440f, pullFactor);
+            Vector2 pullDir = (nearestUnit.Position - scrap.Position).Normalized();
+            scrap.Position += pullDir * (pullSpeed * deltaTime);
         }
     }
 
-    private void DamageEnemiesAlongLine(Vector2 a, Vector2 b, float halfW, float dmg, bool ignite, EnemySystem enemies)
+    private void UpdateEffects(float deltaTime)
     {
-        Vector2 ab = b - a; float lenSq = ab.LengthSquared();
-        if (lenSq < 1f) return;
-        Vector2 dir = ab.Normalized();
+        for (int i = 0; i < MaxEffects; i++)
+        {
+            VisualEffectEntity effect = Effects[i];
+            if (!effect.Active)
+            {
+                continue;
+            }
+
+            effect.Age += deltaTime;
+            if (effect.Age >= effect.Duration)
+            {
+                effect.Active = false;
+            }
+        }
+    }
+
+    private void TriggerExplosion(
+        Vector2 position,
+        float radius,
+        float damage,
+        EnemySystem enemies,
+        GroundDecalLayer decals,
+        Color color,
+        bool ignite = false)
+    {
+        SpawnExplosionFlash(position, 8f, radius, color, 0.24f);
+        SpawnRing(position, 10f, radius * 1.15f, color, 3.6f, 0.28f);
+        decals.AddSplat(position, radius * 0.42f, new Color(0.10f, 0.08f, 0.07f, 0.35f), 14f);
+        DamageEnemiesInRadius(position, radius, damage, ignite, slow: false, knockback: 180f, enemies);
+    }
+
+    private void DamageEnemiesInRadius(
+        Vector2 center,
+        float radius,
+        float damage,
+        bool ignite,
+        bool slow,
+        float knockback,
+        EnemySystem enemies)
+    {
+        enemies.QueryGrid(center, radius + 16f, _aoeBuffer);
+
+        for (int q = 0; q < _aoeBuffer.Count; q++)
+        {
+            int enemyIndex = _aoeBuffer[q];
+            EnemyEntity enemy = enemies.Enemies[enemyIndex];
+            if (!enemy.CanBeHit)
+            {
+                continue;
+            }
+
+            Vector2 delta = enemy.Position - center;
+            float hitRadius = radius + enemy.Radius;
+            float distanceSq = delta.LengthSquared();
+            if (distanceSq > hitRadius * hitRadius)
+            {
+                continue;
+            }
+
+            Vector2 hitDir = distanceSq > 0.01f ? delta / Mathf.Sqrt(distanceSq) : Vector2.Right;
+            enemies.ApplyDamage(enemyIndex, damage, ignite, slow, hitDir);
+
+            if (knockback > 0f && enemy.Active)
+            {
+                Vector2 launchVel = hitDir * (knockback / Mathf.Max(0.7f, enemy.Mass));
+                enemies.LaunchEnemy(enemyIndex, launchVel, 110f, (float)GD.RandRange(-12, 12));
+            }
+        }
+    }
+
+    private void DamageEnemiesAlongLine(
+        Vector2 start,
+        Vector2 end,
+        float halfWidth,
+        float damage,
+        bool ignite,
+        EnemySystem enemies)
+    {
+        Vector2 segment = end - start;
+        float lengthSq = segment.LengthSquared();
+        if (lengthSq < 1f)
+        {
+            return;
+        }
+
+        Vector2 direction = segment.Normalized();
         for (int i = 0; i < EnemySystem.PoolSize; i++)
         {
-            var e = enemies.Enemies[i];
-            if (!e.Active) continue;
-            float r = halfW + e.Radius;
-            if (e.Position.DistanceSquaredTo(a + ab * Mathf.Clamp((e.Position - a).Dot(ab) / lenSq, 0f, 1f)) <= r * r)
-                enemies.ApplyDamage(i, dmg, ignite, false, dir);
-        }
-    }
-
-    private void TriggerChainLightning(int startIdx, float dmg, int jumps, EnemySystem enemies)
-    {
-        if (startIdx < 0 || startIdx >= EnemySystem.PoolSize) return;
-        Vector2 fromPos = enemies.Enemies[startIdx].Position;
-        _chainVisited.Clear(); _chainVisited.Add(startIdx);
-        for (int j = 0; j < jumps; j++)
-        {
-            enemies.QueryGrid(fromPos, 125f, _chainBuf);
-            int best = -1; float bestD2 = 125f * 125f;
-            for (int q = 0; q < _chainBuf.Count; q++)
+            EnemyEntity enemy = enemies.Enemies[i];
+            if (!enemy.CanBeHit)
             {
-                int cand = _chainBuf[q];
-                if (_chainVisited.Contains(cand) || !enemies.Enemies[cand].Active) continue;
-                float d2 = fromPos.DistanceSquaredTo(enemies.Enemies[cand].Position);
-                if (d2 < bestD2) { bestD2 = d2; best = cand; }
+                continue;
             }
-            if (best < 0) break;
-            _chainVisited.Add(best);
-            Vector2 next = enemies.Enemies[best].Position;
-            SpawnBeam(fromPos, next, new(0.54f, 0.94f, 1f, 0.95f), 2.5f, 0.14f);
-            enemies.ApplyDamage(best, dmg, hitDir: (next - fromPos).Normalized());
-            fromPos = next; dmg *= 0.80f;
+
+            float hitRadius = halfWidth + enemy.Radius;
+            float projectionT = Mathf.Clamp((enemy.Position - start).Dot(segment) / lengthSq, 0f, 1f);
+            Vector2 closestPoint = start + segment * projectionT;
+
+            if (enemy.Position.DistanceSquaredTo(closestPoint) <= hitRadius * hitRadius)
+            {
+                enemies.ApplyDamage(i, damage, ignite, slow: false, hitDir: direction);
+            }
         }
     }
 
-    private void SpawnProjectile(bool isEnemy, ProjectileKind kind, Vector2 pos, Vector2 vel, float dmg, float r, float splash, float maxLife, Color col,
-        bool burn = false, bool chain = false, bool homing = false, Vector2 targetPos = default)
+    private void TriggerChainLightning(int startIndex, float damage, int jumps, EnemySystem enemies)
+    {
+        if (startIndex < 0 || startIndex >= EnemySystem.PoolSize)
+        {
+            return;
+        }
+
+        Vector2 currentPos = enemies.Enemies[startIndex].Position;
+        _chainVisited.Clear();
+        _chainVisited.Add(startIndex);
+
+        for (int jump = 0; jump < jumps; jump++)
+        {
+            enemies.QueryGrid(currentPos, 125f, _chainBuffer);
+
+            int bestIndex = -1;
+            float bestDistanceSq = 125f * 125f;
+
+            for (int q = 0; q < _chainBuffer.Count; q++)
+            {
+                int candidateIndex = _chainBuffer[q];
+                if (_chainVisited.Contains(candidateIndex) || !enemies.Enemies[candidateIndex].CanBeHit)
+                {
+                    continue;
+                }
+
+                float distanceSq = currentPos.DistanceSquaredTo(enemies.Enemies[candidateIndex].Position);
+                if (distanceSq < bestDistanceSq)
+                {
+                    bestDistanceSq = distanceSq;
+                    bestIndex = candidateIndex;
+                }
+            }
+
+            if (bestIndex < 0)
+            {
+                break;
+            }
+
+            _chainVisited.Add(bestIndex);
+            Vector2 nextPos = enemies.Enemies[bestIndex].Position;
+
+            SpawnBeam(currentPos, nextPos, new Color(0.54f, 0.94f, 1f, 0.95f), 2.5f, 0.14f);
+            enemies.ApplyDamage(bestIndex, damage, hitDir: (nextPos - currentPos).Normalized());
+
+            currentPos = nextPos;
+            damage *= 0.80f;
+        }
+    }
+
+    private void SpawnProjectile(
+        bool isEnemy,
+        ProjectileKind kind,
+        Vector2 position,
+        Vector2 velocity,
+        float damage,
+        float radius,
+        float splashRadius,
+        float maxLife,
+        Color color,
+        bool applyBurn = false,
+        bool applyChainLightning = false,
+        bool homing = false,
+        Vector2 targetPos = default)
     {
         for (int i = 0; i < MaxProjectiles; i++)
-            if (!Projectiles[i].Active)
+        {
+            if (Projectiles[i].Active)
             {
-                var p = Projectiles[i];
-                p.Active = true; p.IsEnemy = isEnemy; p.Kind = kind; p.Position = pos; p.Velocity = vel; p.TargetPos = targetPos;
-                p.Damage = dmg; p.Radius = r; p.SplashRadius = splash; p.Life = 0f; p.MaxLife = maxLife;
-                p.Color = col; p.ApplyBurn = burn; p.ApplyChainLightning = chain; p.Homing = homing;
-                return;
+                continue;
             }
+
+            ProjectileEntity projectile = Projectiles[i];
+            projectile.Active = true;
+            projectile.IsEnemy = isEnemy;
+            projectile.Kind = kind;
+            projectile.Position = position;
+            projectile.Velocity = velocity;
+            projectile.TargetPos = targetPos;
+            projectile.Damage = damage;
+            projectile.Radius = radius;
+            projectile.SplashRadius = splashRadius;
+            projectile.Life = 0f;
+            projectile.MaxLife = maxLife;
+            projectile.Color = color;
+            projectile.ApplyBurn = applyBurn;
+            projectile.ApplyChainLightning = applyChainLightning;
+            projectile.Homing = homing;
+            return;
+        }
     }
 
-    private void SpawnAcidPool(Vector2 pos, float radius, float dps)
+    private void SpawnAcidPool(Vector2 position, float radius, float damagePerSec)
     {
-        var p = AcidPools[_acidCursor]; _acidCursor = (_acidCursor + 1) % MaxAcidPools;
-        p.Active = true; p.Position = pos; p.Radius = radius; p.DamagePerSec = dps; p.Age = 0f; p.Duration = 4.5f; p.Seed = GD.Randf() * 100f;
+        AcidPoolEntity pool = AcidPools[_acidCursor];
+        _acidCursor = (_acidCursor + 1) % MaxAcidPools;
+
+        pool.Active = true;
+        pool.Position = position;
+        pool.Radius = radius;
+        pool.DamagePerSec = damagePerSec;
+        pool.Age = 0f;
+        pool.Duration = 4.5f;
+        pool.Seed = GD.Randf() * 100f;
     }
 
-    private void SpawnScrapDrop(Vector2 pos, int val, Vector2 pushDir)
+    private void SpawnScrapDrop(Vector2 position, int value, Vector2 pushDir)
     {
         for (int i = 0; i < MaxScraps; i++)
-            if (!Scraps[i].Active)
+        {
+            if (Scraps[i].Active)
             {
-                var s = Scraps[i];
-                s.Active = true; s.Position = pos; s.Age = 0f; s.Value = Mathf.Max(1, val); s.Angle = GD.Randf() * Mathf.Tau;
-                s.Velocity = Vector2.FromAngle(GD.Randf() * Mathf.Tau) * (float)GD.RandRange(25, 70) + pushDir.LimitLength(60f);
-                return;
+                continue;
             }
+
+            ScrapDropEntity scrap = Scraps[i];
+            scrap.Active = true;
+            scrap.Position = position;
+            scrap.Age = 0f;
+            scrap.Value = Mathf.Max(1, value);
+            scrap.Angle = GD.Randf() * Mathf.Tau;
+
+            Vector2 scatterVelocity = Vector2.FromAngle(GD.Randf() * Mathf.Tau) * (float)GD.RandRange(25, 70);
+            scrap.Velocity = scatterVelocity + pushDir.LimitLength(60f);
+            return;
+        }
     }
 
-    private void AllocEffect(EffectKind kind, Vector2 start, Vector2 end, float r0, float r1, float w, float dur, Color col, string text = "")
+    private void AllocateEffect(
+        EffectKind kind,
+        Vector2 startPos,
+        Vector2 endPos,
+        float startRadius,
+        float endRadius,
+        float width,
+        float duration,
+        Color color,
+        string text = "")
     {
-        var fx = Effects[_effectCursor]; _effectCursor = (_effectCursor + 1) % MaxEffects;
-        fx.Active = true; fx.Kind = kind; fx.StartPos = start; fx.EndPos = end;
-        fx.StartRadius = r0; fx.EndRadius = r1; fx.Width = w; fx.Age = 0f; fx.Duration = dur; fx.Color = col; fx.Text = text;
+        VisualEffectEntity effect = Effects[_effectCursor];
+        _effectCursor = (_effectCursor + 1) % MaxEffects;
+
+        effect.Active = true;
+        effect.Kind = kind;
+        effect.StartPos = startPos;
+        effect.EndPos = endPos;
+        effect.StartRadius = startRadius;
+        effect.EndRadius = endRadius;
+        effect.Width = width;
+        effect.Age = 0f;
+        effect.Duration = duration;
+        effect.Color = color;
+        effect.Text = text;
     }
 
-    public void SpawnRing(Vector2 pos, float r0, float r1, Color col, float w, float dur) => AllocEffect(EffectKind.Ring, pos, pos, r0, r1, w, dur, col);
-    public void SpawnBeam(Vector2 a, Vector2 b, Color col, float w, float dur) => AllocEffect(EffectKind.Beam, a, b, 0f, 0f, w, dur, col);
-    public void SpawnExplosionFlash(Vector2 pos, float r0, float r1, Color col, float dur) => AllocEffect(EffectKind.Explosion, pos, pos, r0, r1, 0f, dur, col);
-    public void SpawnFloatingText(Vector2 pos, string text, Color col) => AllocEffect(EffectKind.FloatingText, pos, pos + new Vector2(0f, -26f), 0f, 0f, 0f, 0.72f, col, text);
+    public void SpawnRing(Vector2 position, float startRadius, float endRadius, Color color, float width, float duration)
+    {
+        AllocateEffect(EffectKind.Ring, position, position, startRadius, endRadius, width, duration, color);
+    }
+
+    public void SpawnBeam(Vector2 startPos, Vector2 endPos, Color color, float width, float duration)
+    {
+        AllocateEffect(EffectKind.Beam, startPos, endPos, 0f, 0f, width, duration, color);
+    }
+
+    public void SpawnExplosionFlash(Vector2 position, float startRadius, float endRadius, Color color, float duration)
+    {
+        AllocateEffect(EffectKind.Explosion, position, position, startRadius, endRadius, 0f, duration, color);
+    }
+
+    public void SpawnFloatingText(Vector2 position, string text, Color color)
+    {
+        AllocateEffect(
+            EffectKind.FloatingText,
+            position,
+            position + new Vector2(0f, -26f),
+            0f,
+            0f,
+            0f,
+            0.72f,
+            color,
+            text);
+    }
 }

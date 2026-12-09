@@ -3,43 +3,102 @@ using Godot;
 
 namespace ConvoyArena.Core;
 
-public sealed class SpatialHashGrid(float cellSize = 60f)
+/// <summary>
+/// 基于二维网格的空间哈希索引，用于高效查询半径范围内的实体下标。
+/// </summary>
+public sealed class SpatialHashGrid
 {
-    private readonly float _inv = 1f / cellSize;
+    private readonly float _inverseCellSize;
     private readonly Dictionary<long, List<int>> _cells = new(256);
-    private readonly List<List<int>> _pool = new(256);
-    private readonly List<long> _keys = new(256);
+    private readonly List<List<int>> _bucketPool = new(256);
+    private readonly List<long> _activeKeys = new(256);
 
-    public void Clear()
+    public SpatialHashGrid(float cellSize = 60f)
     {
-        for (int i = 0; i < _keys.Count; i++) { var l = _cells[_keys[i]]; l.Clear(); _pool.Add(l); }
-        _cells.Clear();
-        _keys.Clear();
+        _inverseCellSize = 1f / cellSize;
     }
 
-    public void Insert(int entityIndex, Vector2 pos)
+    /// <summary>
+    /// 清空本帧所有网格单元并把列表实例归还对象池以复用内存。
+    /// </summary>
+    public void Clear()
     {
-        long key = Pack(Mathf.FloorToInt(pos.X * _inv), Mathf.FloorToInt(pos.Y * _inv));
-        if (!_cells.TryGetValue(key, out var bucket))
+        for (int i = 0; i < _activeKeys.Count; i++)
         {
-            bucket = _pool.Count > 0 ? PopPool() : new(16);
-            _cells[key] = bucket;
-            _keys.Add(key);
+            long key = _activeKeys[i];
+            List<int> bucket = _cells[key];
+            bucket.Clear();
+            _bucketPool.Add(bucket);
         }
+
+        _cells.Clear();
+        _activeKeys.Clear();
+    }
+
+    /// <summary>
+    /// 将指定实体下标写入对应世界坐标所属的网格单元。
+    /// </summary>
+    public void Insert(int entityIndex, Vector2 position)
+    {
+        int cellX = Mathf.FloorToInt(position.X * _inverseCellSize);
+        int cellY = Mathf.FloorToInt(position.Y * _inverseCellSize);
+        long cellKey = PackCellKey(cellX, cellY);
+
+        if (!_cells.TryGetValue(cellKey, out List<int>? bucket))
+        {
+            bucket = RentBucket();
+            _cells[cellKey] = bucket;
+            _activeKeys.Add(cellKey);
+        }
+
         bucket.Add(entityIndex);
     }
 
+    /// <summary>
+    /// 查询覆盖指定圆域的所有网格单元，并将候选实体下标写入结果列表。
+    /// </summary>
     public void Query(Vector2 center, float radius, List<int> results)
     {
         results.Clear();
-        int x0 = Mathf.FloorToInt((center.X - radius) * _inv), x1 = Mathf.FloorToInt((center.X + radius) * _inv);
-        int y0 = Mathf.FloorToInt((center.Y - radius) * _inv), y1 = Mathf.FloorToInt((center.Y + radius) * _inv);
-        for (int cy = y0; cy <= y1; cy++)
-            for (int cx = x0; cx <= x1; cx++)
-                if (_cells.TryGetValue(Pack(cx, cy), out var b))
-                    for (int i = 0; i < b.Count; i++) results.Add(b[i]);
+
+        int minCellX = Mathf.FloorToInt((center.X - radius) * _inverseCellSize);
+        int maxCellX = Mathf.FloorToInt((center.X + radius) * _inverseCellSize);
+        int minCellY = Mathf.FloorToInt((center.Y - radius) * _inverseCellSize);
+        int maxCellY = Mathf.FloorToInt((center.Y + radius) * _inverseCellSize);
+
+        for (int cellY = minCellY; cellY <= maxCellY; cellY++)
+        {
+            for (int cellX = minCellX; cellX <= maxCellX; cellX++)
+            {
+                long key = PackCellKey(cellX, cellY);
+                if (!_cells.TryGetValue(key, out List<int>? bucket))
+                {
+                    continue;
+                }
+
+                for (int i = 0; i < bucket.Count; i++)
+                {
+                    results.Add(bucket[i]);
+                }
+            }
+        }
     }
 
-    private List<int> PopPool() { var l = _pool[^1]; _pool.RemoveAt(_pool.Count - 1); return l; }
-    private static long Pack(int x, int y) => ((long)x << 32) | (uint)y;
+    private List<int> RentBucket()
+    {
+        if (_bucketPool.Count == 0)
+        {
+            return new List<int>(16);
+        }
+
+        int lastIndex = _bucketPool.Count - 1;
+        List<int> recycled = _bucketPool[lastIndex];
+        _bucketPool.RemoveAt(lastIndex);
+        return recycled;
+    }
+
+    private static long PackCellKey(int cellX, int cellY)
+    {
+        return ((long)cellX << 32) | (uint)cellY;
+    }
 }
