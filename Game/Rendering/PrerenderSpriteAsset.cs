@@ -83,6 +83,28 @@ public sealed class PrerenderSpriteAsset
         float recoilPx,
         float extraScale = 1f)
     {
+        return ComputeSocketOffset(
+            TurretPivotX,
+            TurretPivotY,
+            TurretPivotZ,
+            snappedBodyAngle,
+            turretWorldAngle,
+            recoilPx,
+            extraScale);
+    }
+
+    /// <summary>
+    /// 将任意局部三维挂点坐标按相机俯角投影为二维屏幕偏移（支持多装载位车厢与主车零件拼装）。
+    /// </summary>
+    public Vector2 ComputeSocketOffset(
+        float localX,
+        float localY,
+        float localZ,
+        float snappedBodyAngle,
+        float aimWorldAngle,
+        float recoilPx,
+        float extraScale = 1f)
+    {
         float drawScale = WorldScale * extraScale;
         float pixelsPerMeter = ChassisFrameW / Mathf.Max(0.01f, ChassisOrthoScale);
         float tiltRadians = Mathf.DegToRad(CameraTiltDeg);
@@ -90,9 +112,9 @@ public sealed class PrerenderSpriteAsset
         float cosBody = Mathf.Cos(snappedBodyAngle);
         float sinBody = Mathf.Sin(snappedBodyAngle);
 
-        float pivotPixelX = (TurretPivotX * cosBody + TurretPivotY * sinBody) * pixelsPerMeter;
-        float pivotDepthY = TurretPivotX * sinBody - TurretPivotY * cosBody;
-        float pivotPixelY = (pivotDepthY * Mathf.Cos(tiltRadians) - TurretPivotZ * Mathf.Sin(tiltRadians)) * pixelsPerMeter;
+        float pivotPixelX = (localX * cosBody + localY * sinBody) * pixelsPerMeter;
+        float pivotDepthY = localX * sinBody - localY * cosBody;
+        float pivotPixelY = (pivotDepthY * Mathf.Cos(tiltRadians) - localZ * Mathf.Sin(tiltRadians)) * pixelsPerMeter;
 
         if (PixelArt)
         {
@@ -105,11 +127,19 @@ public sealed class PrerenderSpriteAsset
         if (recoilPx > 0.01f)
         {
             var recoilDir = new Vector2(
-                -Mathf.Cos(turretWorldAngle),
-                -Mathf.Sin(turretWorldAngle) * Mathf.Cos(tiltRadians));
+                -Mathf.Cos(aimWorldAngle),
+                -Mathf.Sin(aimWorldAngle) * Mathf.Cos(tiltRadians));
             offset += recoilDir * recoilPx;
         }
 
         return offset;
+    }
+
+    /// <summary>
+    /// 计算局部三维挂点在当前旋转朝向下的屏幕深度值（用于 38° 俯视下同车多零件的遮挡排序）。
+    /// </summary>
+    public float ComputeSocketDepthY(float localX, float localY, float snappedBodyAngle)
+    {
+        return localX * Mathf.Sin(snappedBodyAngle) - localY * Mathf.Cos(snappedBodyAngle);
     }
 }

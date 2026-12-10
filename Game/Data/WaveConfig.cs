@@ -18,15 +18,15 @@ public static class WaveConfig
 {
     private static readonly WaveDefinition[] Waves =
     {
-        new(WaveNumber: 1,  SpawnRate: 1.6f,  MaxPopulation: 24,  WaveDuration: 28f),
-        new(WaveNumber: 2,  SpawnRate: 2.4f,  MaxPopulation: 36,  WaveDuration: 32f),
-        new(WaveNumber: 3,  SpawnRate: 3.3f,  MaxPopulation: 50,  WaveDuration: 36f),
-        new(WaveNumber: 4,  SpawnRate: 4.3f,  MaxPopulation: 66,  WaveDuration: 40f),
-        new(WaveNumber: 5,  SpawnRate: 5.4f,  MaxPopulation: 82,  WaveDuration: 44f),
-        new(WaveNumber: 6,  SpawnRate: 6.6f,  MaxPopulation: 100, WaveDuration: 48f),
-        new(WaveNumber: 7,  SpawnRate: 7.8f,  MaxPopulation: 120, WaveDuration: 52f),
-        new(WaveNumber: 8,  SpawnRate: 9.2f,  MaxPopulation: 145, WaveDuration: 55f),
-        new(WaveNumber: 9,  SpawnRate: 10.6f, MaxPopulation: 170, WaveDuration: 58f),
+        new(WaveNumber: 1,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 30f),
+        new(WaveNumber: 2,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 30f),
+        new(WaveNumber: 3,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 30f),
+        new(WaveNumber: 4,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 40f),
+        new(WaveNumber: 5,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 44f),
+        new(WaveNumber: 6,  SpawnRate: 10f,  MaxPopulation: 100, WaveDuration: 48f),
+        new(WaveNumber: 7,  SpawnRate: 10f,  MaxPopulation: 120, WaveDuration: 52f),
+        new(WaveNumber: 8,  SpawnRate: 10f,  MaxPopulation: 145, WaveDuration: 55f),
+        new(WaveNumber: 9,  SpawnRate: 10f, MaxPopulation: 170, WaveDuration: 58f),
         new(WaveNumber: 10, SpawnRate: 12.0f, MaxPopulation: 200, WaveDuration: 60f)
     };
 
@@ -69,28 +69,33 @@ public static class WaveConfig
 
         if (waveNumber == 2)
         {
-            return roll < 0.62f ? EnemyKind.Walker : EnemyKind.Runner;
+            if (roll < 0.54f) return EnemyKind.Walker;
+            if (roll < 0.90f) return EnemyKind.Runner;
+            return EnemyKind.Charger;
         }
 
         if (waveNumber == 3)
         {
-            if (roll < 0.50f) return EnemyKind.Walker;
-            if (roll < 0.88f) return EnemyKind.Runner;
+            if (roll < 0.45f) return EnemyKind.Walker;
+            if (roll < 0.79f) return EnemyKind.Runner;
+            if (roll < 0.89f) return EnemyKind.Charger;
             return EnemyKind.Brute;
         }
 
         if (waveNumber == 4)
         {
-            if (roll < 0.42f) return EnemyKind.Walker;
-            if (roll < 0.74f) return EnemyKind.Runner;
-            if (roll < 0.88f) return EnemyKind.Boomer;
+            if (roll < 0.38f) return EnemyKind.Walker;
+            if (roll < 0.66f) return EnemyKind.Runner;
+            if (roll < 0.76f) return EnemyKind.Charger;
+            if (roll < 0.89f) return EnemyKind.Boomer;
             return EnemyKind.Brute;
         }
 
-        if (roll < 0.36f) return EnemyKind.Walker;
-        if (roll < 0.64f) return EnemyKind.Runner;
-        if (roll < 0.77f) return EnemyKind.Boomer;
-        if (roll < 0.89f) return EnemyKind.Spitter;
+        if (roll < 0.32f) return EnemyKind.Walker;
+        if (roll < 0.57f) return EnemyKind.Runner;
+        if (roll < 0.62f) return EnemyKind.Charger;
+        if (roll < 0.79f) return EnemyKind.Boomer;
+        if (roll < 0.90f) return EnemyKind.Spitter;
         return EnemyKind.Brute;
     }
 }

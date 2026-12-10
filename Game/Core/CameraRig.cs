@@ -10,6 +10,10 @@ public partial class CameraRig : Camera2D
     private float _trauma;
     private float _shakeTime;
     private Vector2 _smoothPosition;
+    private Vector2 _basePosition;
+    private Vector2 _punchOffset;
+    private float _baseZoom = 1.95f;
+    private float _zoomPunch;
     private bool _initialized;
 
     public bool ShakeEnabled { get; set; } = true;
@@ -32,11 +36,51 @@ public partial class CameraRig : Camera2D
     }
 
     /// <summary>
+    /// 注入定向冲击位移与瞬间微缩放冲击，强化重炮落地与爆炸的物理打击感。
+    /// </summary>
+    public void AddImpactPunch(Vector2 worldOrigin, float pushStrength, float zoomPunch = 0f)
+    {
+        if (!ShakeEnabled)
+        {
+            return;
+        }
+
+        Vector2 delta = _basePosition - worldOrigin;
+        Vector2 dir = delta.LengthSquared() > 4f ? delta.Normalized() : Vector2.Down;
+        _punchOffset = (_punchOffset + dir * pushStrength).LimitLength(11f);
+        _zoomPunch = Mathf.Clamp(_zoomPunch + zoomPunch, 0f, 0.08f);
+    }
+
+    /// <summary>
+    /// 在顿帧期间持续推进相机抖动与回弹，让命中瞬间具备更强的震动张力。
+    /// </summary>
+    public void StepFreezeShake(float deltaTime)
+    {
+        if (!_initialized)
+        {
+            return;
+        }
+
+        Vector2 shakeOffset = ComputeShakeOffset(deltaTime);
+        _punchOffset *= Mathf.Exp(-14f * deltaTime);
+        _zoomPunch *= Mathf.Exp(-12f * deltaTime);
+
+        float zoom = Mathf.Clamp(_baseZoom + _zoomPunch, 1.18f, 2.25f);
+        Zoom = new Vector2(zoom, zoom);
+        GlobalPosition = _basePosition + _punchOffset + shakeOffset;
+    }
+
+    /// <summary>
     /// 立即将相机定位到指定世界坐标和缩放倍率，跳过平滑插值。
     /// </summary>
     public void SnapTo(Vector2 position, float zoom = 1.95f)
     {
         _smoothPosition = position;
+        _basePosition = position;
+        _baseZoom = zoom;
+        _punchOffset = Vector2.Zero;
+        _zoomPunch = 0f;
+        _trauma = 0f;
         _initialized = true;
         Zoom = new Vector2(zoom, zoom);
         GlobalPosition = position;
@@ -69,9 +113,15 @@ public partial class CameraRig : Camera2D
 
         float zoomScalar = UpdateZoom(unitCount, maxTier, nitroActive, deltaTime);
         Vector2 clampedPosition = ClampToArenaBounds(_smoothPosition, zoomScalar, arenaHalfSize);
-        Vector2 shakeOffset = ComputeShakeOffset(deltaTime);
+        _basePosition = clampedPosition;
 
-        GlobalPosition = clampedPosition + shakeOffset;
+        Vector2 shakeOffset = ComputeShakeOffset(deltaTime);
+        _punchOffset *= Mathf.Exp(-14f * deltaTime);
+        _zoomPunch *= Mathf.Exp(-12f * deltaTime);
+
+        float finalZoom = Mathf.Clamp(zoomScalar + _zoomPunch, 1.18f, 2.25f);
+        Zoom = new Vector2(finalZoom, finalZoom);
+        GlobalPosition = clampedPosition + _punchOffset + shakeOffset;
     }
 
     private float UpdateZoom(int unitCount, int maxTier, bool nitroActive, float deltaTime)
@@ -81,9 +131,8 @@ public partial class CameraRig : Camera2D
         float desiredZoom = Mathf.Clamp(rawZoom, 1.22f, 2.15f);
 
         float zoomBlend = 1f - Mathf.Exp(-3.5f * deltaTime);
-        float newZoom = Mathf.Lerp(Zoom.X, desiredZoom, zoomBlend);
-        Zoom = new Vector2(newZoom, newZoom);
-        return newZoom;
+        _baseZoom = Mathf.Lerp(_baseZoom, desiredZoom, zoomBlend);
+        return _baseZoom;
     }
 
     private Vector2 ClampToArenaBounds(Vector2 targetPos, float zoomScalar, float arenaHalfSize)
@@ -111,11 +160,11 @@ public partial class CameraRig : Camera2D
         }
 
         _shakeTime += deltaTime;
-        float amplitude = _trauma * _trauma * 7.5f;
-        float offsetX = (Mathf.Sin(_shakeTime * 52f) * 0.75f + Mathf.Cos(_shakeTime * 83f) * 0.25f) * amplitude;
-        float offsetY = (Mathf.Cos(_shakeTime * 47f) * 0.75f + Mathf.Sin(_shakeTime * 79f) * 0.25f) * amplitude;
+        float amplitude = _trauma * _trauma * 12.5f;
+        float offsetX = (Mathf.Sin(_shakeTime * 64f) * 0.72f + Mathf.Cos(_shakeTime * 107f) * 0.28f) * amplitude;
+        float offsetY = (Mathf.Cos(_shakeTime * 59f) * 0.72f + Mathf.Sin(_shakeTime * 97f) * 0.28f) * amplitude;
 
-        _trauma = Mathf.Max(0f, _trauma - 3.4f * deltaTime);
+        _trauma = Mathf.Max(0f, _trauma - 2.65f * deltaTime);
         return new Vector2(offsetX, offsetY);
     }
 }

@@ -820,6 +820,27 @@
         "frame_h": 32,
         "ortho_scale": 2.48
       }
+    },
+    "zombie_charger": {
+      "enabled": true,
+      "display_name": "重角冲锋者",
+      "subtitle": "3D 像素化 16向 (48px + 1px描边) | zombie_charger",
+      "voxel_compare_key": "zombie_charger",
+      "pixel_art": true,
+      "directions": 16,
+      "anim_frames": 7,
+      "cols": 8,
+      "rows": 14,
+      "camera_tilt_deg": 38.0,
+      "world_scale": 0.528,
+      "collision_radius": 9.5,
+      "chassis": {
+        "texture": "zombie_charger_px_16dir.png",
+        "frame_w": 48,
+        "frame_h": 48,
+        "ortho_scale": 3.72
+      },
+      "walk_cycle_distance": 32.0
     }
   },
   "scrap_pile": {

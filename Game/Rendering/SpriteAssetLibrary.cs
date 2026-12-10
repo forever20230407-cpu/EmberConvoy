@@ -24,7 +24,8 @@ public sealed class SpriteAssetLibrary
         ["zombie_runner"] = EnemyKind.Runner,
         ["zombie_brute"] = EnemyKind.Brute,
         ["zombie_boomer"] = EnemyKind.Boomer,
-        ["zombie_spitter"] = EnemyKind.Spitter
+        ["zombie_spitter"] = EnemyKind.Spitter,
+        ["zombie_charger"] = EnemyKind.Charger
     };
 
     /// <summary>
@@ -84,47 +85,105 @@ public sealed class SpriteAssetLibrary
     /// </summary>
     public Texture2D? BuildVehiclePreviewIcon(string assetKey, int dirIndex = 4)
     {
-        if (!Vehicles.TryGetValue(assetKey, out PrerenderSpriteAsset? asset))
+        return BuildCompositeVehiclePreview(assetKey, assetKey, dirIndex);
+    }
+
+    /// <summary>
+    /// 将任意车身底盘资产与任意炮塔资产实时叠加合成一张预览图标（用于主车自由拼装预览）。
+    /// </summary>
+    public Texture2D? BuildCompositeVehiclePreview(string chassisKey, string? turretKey, int dirIndex = 4)
+    {
+        if (!Vehicles.TryGetValue(chassisKey, out PrerenderSpriteAsset? chassisAsset))
         {
             return null;
         }
 
-        Image? chassisImg = ConvertToRgba8(asset.ChassisTexture);
+        Image? chassisImg = ConvertToRgba8(chassisAsset.ChassisTexture);
         if (chassisImg == null)
         {
             return null;
         }
 
-        int clampedDir = Mathf.PosMod(dirIndex, Mathf.Max(1, asset.Directions));
-        Rect2 chassisSrc = asset.GetChassisSrcRect(clampedDir, 0);
+        int clampedDir = Mathf.PosMod(dirIndex, Mathf.Max(1, chassisAsset.Directions));
+        Rect2 chassisSrc = chassisAsset.GetChassisSrcRect(clampedDir, 0);
 
-        Image canvas = Image.CreateEmpty(asset.ChassisFrameW, asset.ChassisFrameH, false, Image.Format.Rgba8);
+        Image canvas = Image.CreateEmpty(chassisAsset.ChassisFrameW, chassisAsset.ChassisFrameH, false, Image.Format.Rgba8);
         var chassisRegion = new Rect2I(
             (int)chassisSrc.Position.X,
             (int)chassisSrc.Position.Y,
-            asset.ChassisFrameW,
-            asset.ChassisFrameH);
+            chassisAsset.ChassisFrameW,
+            chassisAsset.ChassisFrameH);
         canvas.BlitRect(chassisImg, chassisRegion, Vector2I.Zero);
 
-        if (asset.TurretTexture != null && ConvertToRgba8(asset.TurretTexture) is { } turretImg)
+        if (!string.IsNullOrEmpty(turretKey) &&
+            Vehicles.TryGetValue(turretKey, out PrerenderSpriteAsset? turretAsset) &&
+            turretAsset.TurretTexture != null &&
+            ConvertToRgba8(turretAsset.TurretTexture) is { } turretImg)
         {
-            Rect2 turretSrc = asset.GetTurretSrcRect(clampedDir);
-            float bodyAngle = asset.DirIndexToAngle(clampedDir);
-            Vector2 pixelOffset = asset.ComputeTurretOffset(bodyAngle, bodyAngle, 0f, 1f)
-                / Mathf.Max(0.01f, asset.WorldScale);
+            int tDir = Mathf.PosMod(dirIndex, Mathf.Max(1, turretAsset.Directions));
+            Rect2 turretSrc = turretAsset.GetTurretSrcRect(tDir);
+            float bodyAngle = chassisAsset.DirIndexToAngle(clampedDir);
+            Vector2 pixelOffset = chassisAsset.ComputeTurretOffset(bodyAngle, bodyAngle, 0f, 1f)
+                / Mathf.Max(0.01f, chassisAsset.WorldScale);
 
-            int destX = Mathf.RoundToInt((asset.ChassisFrameW - asset.TurretFrameW) * 0.5f + pixelOffset.X);
-            int destY = Mathf.RoundToInt((asset.ChassisFrameH - asset.TurretFrameH) * 0.5f + pixelOffset.Y);
+            int destX = Mathf.RoundToInt((chassisAsset.ChassisFrameW - turretAsset.TurretFrameW) * 0.5f + pixelOffset.X);
+            int destY = Mathf.RoundToInt((chassisAsset.ChassisFrameH - turretAsset.TurretFrameH) * 0.5f + pixelOffset.Y);
 
             var turretRegion = new Rect2I(
                 (int)turretSrc.Position.X,
                 (int)turretSrc.Position.Y,
-                asset.TurretFrameW,
-                asset.TurretFrameH);
+                turretAsset.TurretFrameW,
+                turretAsset.TurretFrameH);
             canvas.BlendRect(turretImg, turretRegion, new Vector2I(destX, destY));
         }
 
-        return ImageTexture.CreateFromImage(canvas);
+        return ImageTexture.CreateFromImage(TrimToSquareCanvas(canvas, padding: 2));
+    }
+
+    /// <summary>
+    /// 提取纯车体/车厢底板预览图标（不含炮塔，用于底盘/车身/车厢平台商品卡）。
+    /// </summary>
+    public Texture2D? BuildChassisOnlyPreview(string assetKey, int dirIndex = 4)
+    {
+        return BuildCompositeVehiclePreview(assetKey, null, dirIndex);
+    }
+
+    /// <summary>
+    /// 提取独立炮塔/模块预览图标（用于主车炮台、机枪、发电机、维修塔等模块卡）。
+    /// </summary>
+    public Texture2D? BuildTurretOnlyPreview(string assetKey, int dirIndex = 4)
+    {
+        if (!Vehicles.TryGetValue(assetKey, out PrerenderSpriteAsset? asset) ||
+            asset.TurretTexture == null ||
+            ConvertToRgba8(asset.TurretTexture) is not { } turretImg)
+        {
+            return BuildChassisOnlyPreview(assetKey, dirIndex);
+        }
+
+        int clampedDir = Mathf.PosMod(dirIndex, Mathf.Max(1, asset.Directions));
+        Rect2 src = asset.GetTurretSrcRect(clampedDir);
+        Image canvas = Image.CreateEmpty(asset.TurretFrameW, asset.TurretFrameH, false, Image.Format.Rgba8);
+        var region = new Rect2I((int)src.Position.X, (int)src.Position.Y, asset.TurretFrameW, asset.TurretFrameH);
+        canvas.BlitRect(turretImg, region, Vector2I.Zero);
+        return ImageTexture.CreateFromImage(TrimToSquareCanvas(canvas, padding: 2));
+    }
+
+    /// <summary>
+    /// 裁切四周透明留白并居中放入正方形画布，让预览图标在 UI 小方格中清晰饱满。
+    /// </summary>
+    private static Image TrimToSquareCanvas(Image source, int padding = 2)
+    {
+        Rect2I used = source.GetUsedRect();
+        if (used.Size.X <= 0 || used.Size.Y <= 0)
+        {
+            return source;
+        }
+
+        int side = Mathf.Max(used.Size.X, used.Size.Y) + padding * 2;
+        Image trimmed = Image.CreateEmpty(side, side, false, Image.Format.Rgba8);
+        var dest = new Vector2I((side - used.Size.X) / 2, (side - used.Size.Y) / 2);
+        trimmed.BlitRect(source, used, dest);
+        return trimmed;
     }
 
     private static PrerenderSpriteAsset? ParseSpriteAsset(JsonElement entryElement)

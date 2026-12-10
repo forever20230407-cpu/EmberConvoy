@@ -64,6 +64,13 @@ public sealed class PixelUi
             DefaultFont = BodyFont,
             DefaultFontSize = 13
         };
+        BaseTheme.SetStylebox(
+            "panel",
+            "TooltipPanel",
+            CreateFlatBox(new Color(0.06f, 0.08f, 0.12f, 0.97f), IonCore.Darkened(0.25f), 2, 10f, 7f));
+        BaseTheme.SetFont("font", "TooltipLabel", BodyFont);
+        BaseTheme.SetFontSize("font_size", "TooltipLabel", 12);
+        BaseTheme.SetColor("font_color", "TooltipLabel", TextPrimary);
     }
 
     public static T AddChildNode<T>(Node parent, T child) where T : Node
@@ -82,39 +89,28 @@ public sealed class PixelUi
         };
     }
 
-    public static Color GetRoleColor(CarriageType type, bool isMainTractor = false)
+    public static Color GetModuleCategoryColor(ModuleCategory category) => category switch
     {
-        if (isMainTractor)
-        {
-            return EmberCore;
-        }
+        ModuleCategory.Weapon => GunLime,
+        ModuleCategory.Generator => FusionGold,
+        ModuleCategory.Support => AuraMint,
+        _ => IonCore
+    };
 
-        return type switch
-        {
-            CarriageType.Gun => GunLime,
-            CarriageType.Saw => EmberCore,
-            CarriageType.Gen => FusionGold,
-            CarriageType.Sup => AuraMint,
-            _ => IonCore
-        };
-    }
-
-    public static string GetRoleIconKey(CarriageType type, bool isMainTractor = false)
+    public static string GetModuleCategoryIconKey(ModuleCategory category) => category switch
     {
-        if (isMainTractor)
-        {
-            return "icon_convoy";
-        }
+        ModuleCategory.Weapon => "icon_role_gun",
+        ModuleCategory.Generator => "icon_role_gen",
+        ModuleCategory.Support => "icon_role_sup",
+        _ => "icon_convoy"
+    };
 
-        return type switch
-        {
-            CarriageType.Gun => "icon_role_gun",
-            CarriageType.Saw => "icon_role_saw",
-            CarriageType.Gen => "icon_role_gen",
-            CarriageType.Sup => "icon_role_sup",
-            _ => "icon_convoy"
-        };
-    }
+    public static string GetOfferIconKey(ShopOffer offer) => offer.Kind switch
+    {
+        ShopOfferKind.TractorPart => "icon_role_gun",
+        ShopOfferKind.CarriageHull => "icon_convoy",
+        _ => GetModuleCategoryIconKey(offer.MountModule!.Category)
+    };
 
     public Control CreateRootControl(string name, bool visible = false, bool passInput = false)
     {
@@ -338,11 +334,12 @@ public sealed class PixelUi
         if (iconKey != null)
         {
             button.Icon = LoadTexture(iconKey);
-            button.IconAlignment = string.IsNullOrEmpty(text)
+            bool iconOnly = string.IsNullOrEmpty(text);
+            button.IconAlignment = iconOnly
                 ? HorizontalAlignment.Center
                 : HorizontalAlignment.Left;
             button.AddThemeConstantOverride("icon_max_width", Mathf.Clamp(fontSize + 4, 14, 20));
-            button.AddThemeConstantOverride("h_separation", 6);
+            button.AddThemeConstantOverride("h_separation", iconOnly ? 0 : 6);
         }
 
         button.AddThemeFontOverride("font", PixelFont);

@@ -28,10 +28,22 @@ public partial class GroundDecalLayer : Node2D
         public bool Active;
     }
 
+    private struct CraterDecal
+    {
+        public Vector2 Position;
+        public float Radius;
+        public float Seed;
+        public float Age;
+        public float MaxAge;
+        public bool Active;
+    }
+
     private readonly TrackDecal[] _tracks = new TrackDecal[1200];
     private readonly SplatDecal[] _splats = new SplatDecal[360];
+    private readonly CraterDecal[] _craters = new CraterDecal[64];
     private int _trackHead;
     private int _splatHead;
+    private int _craterHead;
 
     public void Initialize()
     {
@@ -50,8 +62,14 @@ public partial class GroundDecalLayer : Node2D
             _splats[i].Active = false;
         }
 
+        for (int i = 0; i < _craters.Length; i++)
+        {
+            _craters[i].Active = false;
+        }
+
         _trackHead = 0;
         _splatHead = 0;
+        _craterHead = 0;
         QueueRedraw();
     }
 
@@ -100,6 +118,24 @@ public partial class GroundDecalLayer : Node2D
         _splatHead = (_splatHead + 1) % _splats.Length;
     }
 
+    /// <summary>
+    /// 添加带放射焦痕与短暂余烬炽热的炮击弹坑贴花。
+    /// </summary>
+    public void AddCrater(Vector2 position, float radius, float maxAge = 18f)
+    {
+        _craters[_craterHead] = new CraterDecal
+        {
+            Position = position,
+            Radius = radius,
+            Seed = GD.Randf() * Mathf.Tau,
+            Age = 0f,
+            MaxAge = maxAge,
+            Active = true
+        };
+
+        _craterHead = (_craterHead + 1) % _craters.Length;
+    }
+
     public void Step(float deltaTime)
     {
         for (int i = 0; i < _tracks.Length; i++)
@@ -130,11 +166,36 @@ public partial class GroundDecalLayer : Node2D
             }
         }
 
+        for (int i = 0; i < _craters.Length; i++)
+        {
+            if (!_craters[i].Active)
+            {
+                continue;
+            }
+
+            _craters[i].Age += deltaTime;
+            if (_craters[i].Age >= _craters[i].MaxAge)
+            {
+                _craters[i].Active = false;
+            }
+        }
+
         QueueRedraw();
     }
 
     public override void _Draw()
     {
+        for (int i = 0; i < _craters.Length; i++)
+        {
+            ref CraterDecal crater = ref _craters[i];
+            if (!crater.Active)
+            {
+                continue;
+            }
+
+            DrawCrater(ref crater);
+        }
+
         for (int i = 0; i < _splats.Length; i++)
         {
             ref SplatDecal splat = ref _splats[i];
@@ -161,6 +222,40 @@ public partial class GroundDecalLayer : Node2D
             Color drawColor = track.Color;
             drawColor.A *= 1f - fadeProgress;
             DrawLine(track.StartPos, track.EndPos, drawColor, track.Width);
+        }
+    }
+
+    private void DrawCrater(ref CraterDecal crater)
+    {
+        float fadeProgress = Mathf.Clamp((crater.Age - crater.MaxAge * 0.65f) / (crater.MaxAge * 0.35f), 0f, 1f);
+        float alpha = 1f - fadeProgress;
+        float r = crater.Radius;
+
+        // 1. 外围不规则焦黑烟熏扩散与放射状焦痕射线
+        Color sootColor = new(0.08f, 0.06f, 0.05f, 0.36f * alpha);
+        DrawCircle(crater.Position, r * 1.15f, sootColor);
+
+        Color rayColor = new(0.07f, 0.05f, 0.04f, 0.42f * alpha);
+        for (int k = 0; k < 7; k++)
+        {
+            float angle = crater.Seed + k * (Mathf.Tau / 7f) + Mathf.Sin(crater.Seed * 3.1f + k * 2.3f) * 0.24f;
+            float rayLen = r * (1.28f + 0.36f * Mathf.Abs(Mathf.Sin(crater.Seed + k * 1.9f)));
+            Vector2 dir = Vector2.FromAngle(angle);
+            DrawLine(crater.Position + dir * (r * 0.25f), crater.Position + dir * rayLen, rayColor, 2.6f);
+        }
+
+        // 2. 翻起沙土边缘高光圈 + 深色弹坑凹槽
+        DrawArc(crater.Position, r * 0.66f, 0f, Mathf.Tau, 20, new Color(0.36f, 0.27f, 0.19f, 0.45f * alpha), 2.4f);
+        DrawCircle(crater.Position, r * 0.56f, new Color(0.06f, 0.045f, 0.035f, 0.68f * alpha));
+        DrawCircle(crater.Position + new Vector2(1.2f, 1.2f), r * 0.34f, new Color(0.03f, 0.025f, 0.02f, 0.72f * alpha));
+
+        // 3. 落地后 1.2s 内中心残留炙热余烬，缓慢冷却变暗
+        if (crater.Age < 1.25f)
+        {
+            float heat = 1f - crater.Age / 1.25f;
+            float heatSq = heat * heat;
+            DrawCircle(crater.Position, r * 0.36f, new Color(0.95f, 0.34f, 0.08f, 0.48f * heatSq));
+            DrawCircle(crater.Position, r * 0.18f, new Color(1f, 0.72f, 0.24f, 0.60f * heatSq));
         }
     }
 }

@@ -22,6 +22,8 @@ public partial class HudOverlay : CanvasLayer
     private Label _shieldLbl = null!;
     private Label _nitroLbl = null!;
     private Label _scrapLbl = null!;
+    private Label _powerLbl = null!;
+    private Label _weightLbl = null!;
     private Label _waveLbl = null!;
     private Label _timerLbl = null!;
     private Label _statsLbl = null!;
@@ -82,6 +84,23 @@ public partial class HudOverlay : CanvasLayer
 
         _scrapLbl.Text = convoy.Scrap.ToString();
 
+        int pOut = convoy.TotalPowerOutput;
+        int pDem = convoy.TotalPowerDemand;
+        string pwrState = convoy.IsPowerDeficit
+            ? $"欠电 {pOut}/{pDem}"
+            : convoy.PowerSurplus > 0
+                ? $"{pOut}/{pDem} (+{Mathf.RoundToInt((convoy.GlobalPowerFireRateMul - 1f) * 100f)}%)"
+                : $"{pOut}/{pDem}";
+        _powerLbl.Text = $"⚡ {pwrState}";
+        _powerLbl.AddThemeColorOverride(
+            "font_color",
+            convoy.IsPowerDeficit ? PixelUi.AlertSoft : convoy.PowerSurplus > 0 ? PixelUi.FusionGold : PixelUi.AuraMint);
+
+        _weightLbl.Text = $"⚖ {convoy.TotalConvoyWeight}/{convoy.TowCapacity}";
+        _weightLbl.AddThemeColorOverride(
+            "font_color",
+            convoy.IsOverweight ? PixelUi.AlertSoft : PixelUi.IonBright);
+
         if (convoy.MainTractor is { } tractor)
         {
             _hpBar.MaxValue = Mathf.Max(1f, tractor.MaxHp);
@@ -105,7 +124,7 @@ public partial class HudOverlay : CanvasLayer
 
         _waveBar.MaxValue = Mathf.Max(0.1f, wave.WaveDuration);
         _waveBar.Value = remaining;
-        _statsLbl.Text = $"敌人 {enemies.ActiveCount}/{wave.MaxPopulation}  ·  {wave.SpawnRate:0.0}/s  ·  击杀 {enemies.WaveKills}";
+        _statsLbl.Text = $"敌方 {enemies.ActiveCount}/{wave.MaxPopulation}  ·  {wave.SpawnRate:0.0}/s  ·  击杀 {enemies.WaveKills}";
     }
 
     private void BuildVitalAndScrapCluster()
@@ -127,7 +146,7 @@ public partial class HudOverlay : CanvasLayer
         PanelContainer scrapPod = PixelUi.AddChildNode(
             cluster,
             _ui.CreatePanel("panel_armor_sub", 20f, 10f, 8f, out VBoxContainer scrapBody, separation: 2, passInput: true));
-        scrapPod.CustomMinimumSize = new Vector2(102f, 0f);
+        scrapPod.CustomMinimumSize = new Vector2(158f, 0f);
         scrapPod.SizeFlagsVertical = Control.SizeFlags.ShrinkBegin;
 
         scrapBody.AddChild(_ui.CreateLabel("SCRAP", 10, PixelUi.TextMuted, useNumericFont: true, align: HorizontalAlignment.Center));
@@ -137,6 +156,12 @@ public partial class HudOverlay : CanvasLayer
             PixelUi.CreateHBox(6, BoxContainer.AlignmentMode.Center, passInput: true));
         scrapRow.AddChild(_ui.CreateIcon("icon_scrap", 18f));
         _scrapLbl = PixelUi.AddChildNode(scrapRow, _ui.CreateLabel("0", 18, PixelUi.FusionGold, useNumericFont: true));
+
+        HBoxContainer rigTelemetryRow = PixelUi.AddChildNode(
+            scrapBody,
+            PixelUi.CreateHBox(8, BoxContainer.AlignmentMode.Center, passInput: true));
+        _powerLbl = PixelUi.AddChildNode(rigTelemetryRow, _ui.CreateLabel("⚡ 4/1", 10, PixelUi.FusionGold, usePixelFont: false));
+        _weightLbl = PixelUi.AddChildNode(rigTelemetryRow, _ui.CreateLabel("⚖ 5/12", 10, PixelUi.IonBright, usePixelFont: false));
     }
 
     private void BuildWaveStatusPanel()
@@ -165,7 +190,7 @@ public partial class HudOverlay : CanvasLayer
         _waveBar = PixelUi.AddChildNode(waveBody, _ui.CreateProgressBar(PixelUi.EmberCore, 11f));
         _statsLbl = PixelUi.AddChildNode(
             waveBody,
-            _ui.CreateLabel("敌人 0/24  ·  1.6/s  ·  击杀 0", 11, PixelUi.TextSecondary, align: HorizontalAlignment.Center));
+            _ui.CreateLabel("敌方 0/24  ·  1.6/s  ·  击杀 0", 11, PixelUi.TextSecondary, align: HorizontalAlignment.Center));
     }
 
     private void BuildBannerPanel()
@@ -205,8 +230,9 @@ public partial class HudOverlay : CanvasLayer
         _hintRow = PixelUi.AddChildNode(
             anchor,
             PixelUi.CreateHBox(16, BoxContainer.AlignmentMode.Center, passInput: true));
-        _hintRow.AddChild(_ui.CreateKeycapHint("WASD", "驾驶转向"));
-        _hintRow.AddChild(_ui.CreateKeycapHint("SPACE", "氮气冲撞"));
+        _hintRow.AddChild(_ui.CreateKeycapHint("WASD", "转向"));
+        _hintRow.AddChild(_ui.CreateKeycapHint("LMB", "主炮主动技"));
+        _hintRow.AddChild(_ui.CreateKeycapHint("SPACE", "氮气"));
         _hintRow.AddChild(_ui.CreateKeycapHint("ESC", "暂停"));
     }
 

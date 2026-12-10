@@ -38,28 +38,64 @@ public sealed class ArenaBounds
     }
 
     /// <summary>
-    /// 检测点是否撞墙；若撞墙则输出裁剪后的坐标及指向场内的单位法线。
+    /// 检测点是否撞墙；若撞墙则输出裁剪后的坐标及每个接触轴指向场内的法线分量。
     /// </summary>
-    public bool TryResolveWallHit(Vector2 position, float margin, out Vector2 clampedPos, out Vector2 inwardNormal)
+    public bool TryResolveWallHit(Vector2 position, float margin, out Vector2 clampedPos, out Vector2 inwardNormals)
     {
         float limit = Mathf.Max(16f, HalfSize - margin);
-
-        float normalX = position.X < -limit ? 1f : position.X > limit ? -1f : 0f;
-        float normalY = position.Y < -limit ? 1f : position.Y > limit ? -1f : 0f;
-        var rawNormal = new Vector2(normalX, normalY);
-
-        if (rawNormal == Vector2.Zero)
-        {
-            clampedPos = position;
-            inwardNormal = Vector2.Zero;
-            return false;
-        }
 
         clampedPos = new Vector2(
             Mathf.Clamp(position.X, -limit, limit),
             Mathf.Clamp(position.Y, -limit, limit));
-        inwardNormal = rawNormal.Normalized();
+        if (position == clampedPos)
+        {
+            inwardNormals = Vector2.Zero;
+            return false;
+        }
+
+        // 另一个轴即使没有越界，只要裁剪后贴在边界，也参与墙角约束。
+        inwardNormals = new Vector2(
+            clampedPos.X == -limit ? 1f : clampedPos.X == limit ? -1f : 0f,
+            clampedPos.Y == -limit ? 1f : clampedPos.Y == limit ? -1f : 0f);
         return true;
+    }
+
+    /// <summary>
+    /// 从起点沿指定方向投射射线至多 maxDistance，并裁剪到扣除边距后的竞技场边界内。
+    /// </summary>
+    public Vector2 RaycastSegmentToBounds(Vector2 origin, Vector2 direction, float maxDistance, float margin)
+    {
+        float limit = Mathf.Max(16f, HalfSize - margin);
+        Vector2 start = ClampPoint(origin, margin);
+        if (direction.LengthSquared() < 0.0001f || maxDistance <= 0f)
+        {
+            return start;
+        }
+
+        Vector2 dir = direction.Normalized();
+        float maxT = maxDistance;
+
+        if (Mathf.Abs(dir.X) > 0.0001f)
+        {
+            float boundX = dir.X > 0f ? limit : -limit;
+            float tX = (boundX - start.X) / dir.X;
+            if (tX >= 0f)
+            {
+                maxT = Mathf.Min(maxT, tX);
+            }
+        }
+
+        if (Mathf.Abs(dir.Y) > 0.0001f)
+        {
+            float boundY = dir.Y > 0f ? limit : -limit;
+            float tY = (boundY - start.Y) / dir.Y;
+            if (tY >= 0f)
+            {
+                maxT = Mathf.Min(maxT, tY);
+            }
+        }
+
+        return ClampPoint(start + dir * Mathf.Max(0f, maxT), margin);
     }
 
     /// <summary>

@@ -23,7 +23,15 @@ public enum EffectKind
     Beam = 1,
     Explosion = 2,
     FloatingText = 3,
-    MuzzleFlash = 4
+    MuzzleFlash = 4,
+    BlastFlash = 5,
+    Fireball = 6,
+    SmokePuff = 7,
+    Spark = 8,
+    Debris = 9,
+    ToxicGas = 10,
+    AcidDrop = 11,
+    ScorchArc = 12
 }
 
 /// <summary>
@@ -36,8 +44,10 @@ public sealed class ProjectileEntity
     public bool ApplyBurn;
     public bool ApplyChainLightning;
     public bool Homing;
+    public bool IsManualArtillery;
 
     public ProjectileKind Kind;
+    public Vector2 StartPos;
     public Vector2 Position;
     public Vector2 Velocity;
     public Vector2 TargetPos;
@@ -45,8 +55,11 @@ public sealed class ProjectileEntity
     public float Damage;
     public float Radius;
     public float SplashRadius;
+    public float Knockback;
+    public float LaunchVelZ;
     public float Life;
     public float MaxLife;
+    public float TrailTimer;
     public Color Color;
 }
 
@@ -78,7 +91,7 @@ public sealed class AcidPoolEntity
 }
 
 /// <summary>
-/// 光环波纹、激光束、爆炸闪光与飘字特效实体。
+/// 光环波纹、激光束、多阶段爆炸、烟雾、火星、碎石与飘字特效实体。
 /// </summary>
 public sealed class VisualEffectEntity
 {
@@ -86,9 +99,17 @@ public sealed class VisualEffectEntity
     public EffectKind Kind;
     public Vector2 StartPos;
     public Vector2 EndPos;
+    public Vector2 Velocity;
     public float StartRadius;
     public float EndRadius;
     public float Width;
+    public float Drag;
+    public float Gravity;
+    public float Height;
+    public float VelZ;
+    public float Rotation;
+    public float AngularVel;
+    public float Seed;
     public float Age;
     public float Duration;
     public Color Color;

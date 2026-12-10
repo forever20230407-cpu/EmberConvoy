@@ -10,7 +10,7 @@ using ConvoyArena.Rendering;
 namespace ConvoyArena.Enemies;
 
 /// <summary>
-/// 敌人对象池与 AI 行为系统：管理刷怪、受击、击飞落地结算、燃烧、自爆与酸液喷吐。
+/// 敌人对象池与 AI 行为系统：管理刷怪、受击、击飞落地结算、燃烧、自爆、酸液喷吐与冲锋者突袭。
 /// </summary>
 public sealed class EnemySystem
 {
@@ -24,11 +24,18 @@ public sealed class EnemySystem
 
     private readonly SpatialHashGrid _grid = new(56f);
     private readonly List<int> _separationBuffer = new(32);
+    // 冲锋者从开始蓄力到结束冲锋期间占用一个攻击令牌。
+    private readonly HashSet<int> _chargerAttackTokens = new(GameConfig.ChargerMaxSimultaneousActive);
 
     public event Action<EnemyEntity, Vector2>? OnEnemyKilled;
     public event Action<Vector2, float, float, float>? OnBoomerDetonated;
     public event Action<Vector2, Vector2, float>? OnSpitterFired;
     public event Action<Vector2, float>? OnBoomerPrimed;
+    public event Action<Vector2, float>? OnBoomerFuseVent;
+    public event Action<Vector2, Vector2>? OnChargerWindupStarted;
+    public event Action<Vector2, Vector2>? OnChargerDashStarted;
+    public event Action<Vector2, Vector2>? OnChargerDashTrail;
+    public event Action<Vector2, Vector2>? OnChargerWallCrashed;
 
     public EnemySystem()
     {
@@ -60,6 +67,7 @@ public sealed class EnemySystem
         }
 
         ActiveCount = 0;
+        _chargerAttackTokens.Clear();
         _grid.Clear();
     }
 
@@ -145,10 +153,81 @@ public sealed class EnemySystem
 
         EnemyEntity enemy = Enemies[index];
         enemy.IsLaunched = true;
+        enemy.KnockbackStaggerTimer = 0f;
         enemy.Velocity = launchVelocity;
         enemy.SpinSpeed = spinSpeed;
         enemy.VelZ = Mathf.Max(enemy.VelZ, verticalSpeed);
         enemy.JumpZ = Mathf.Max(enemy.JumpZ, 2f);
+
+        if (enemy.Kind == EnemyKind.Charger)
+        {
+            _chargerAttackTokens.Remove(index);
+            enemy.ChargeState = ChargerState.Approaching;
+            enemy.ChargeTimer = 0f;
+            enemy.ChargeDuration = 0f;
+            enemy.ChargeHitWall = false;
+            enemy.ActionTimer = Mathf.Max(enemy.ActionTimer, 1.15f);
+        }
+    }
+
+    /// <summary>
+    /// 对敌人施加贴地击退冲量与短暂硬直，不产生高空浮空。
+    /// </summary>
+    public void ApplyKnockback(int index, Vector2 knockbackVelocity, float staggerDuration = 0.26f)
+    {
+        if (index < 0 || index >= PoolSize || !Enemies[index].Active)
+        {
+            return;
+        }
+
+        EnemyEntity enemy = Enemies[index];
+        if (enemy.IsChargingActive)
+        {
+            // 冲锋者进入高速直线冲锋时具备霸体，仅触发受击闪白，不被击退打断路线。
+            enemy.HitFlashTimer = Mathf.Max(enemy.HitFlashTimer, 0.10f);
+            return;
+        }
+
+        if (enemy.IsChargerWindingUp)
+        {
+            _chargerAttackTokens.Remove(index);
+            enemy.ChargeState = ChargerState.Approaching;
+            enemy.ChargeTimer = 0f;
+            enemy.ChargeDuration = 0f;
+            enemy.ChargeHitWall = false;
+            enemy.ActionTimer = Mathf.Max(enemy.ActionTimer, 1.35f);
+        }
+
+        if (enemy.IsLaunched)
+        {
+            enemy.Velocity += knockbackVelocity * 0.35f;
+            return;
+        }
+
+        enemy.Velocity = knockbackVelocity;
+        enemy.KnockbackStaggerTimer = Mathf.Max(enemy.KnockbackStaggerTimer, staggerDuration);
+        enemy.HitFlashTimer = Mathf.Max(enemy.HitFlashTimer, 0.14f);
+    }
+
+    /// <summary>
+    /// 当冲锋者在高速冲锋途中撞击车队单位时结束本次冲锋并反弹进入硬直恢复期。
+    /// </summary>
+    public void InterruptChargeOnImpact(int index, Vector2 reboundVelocity, float recoveryDuration)
+    {
+        if (index < 0 || index >= PoolSize || !Enemies[index].Active)
+        {
+            return;
+        }
+
+        EnemyEntity enemy = Enemies[index];
+        _chargerAttackTokens.Remove(index);
+        enemy.ChargeState = ChargerState.Recovering;
+        enemy.ChargeDuration = recoveryDuration;
+        enemy.ChargeTimer = recoveryDuration;
+        enemy.ChargeHitWall = false;
+        enemy.Velocity = reboundVelocity;
+        enemy.DamageCooldown = 0.75f;
+        enemy.ActionTimer = enemy.Spec.SpecialCooldown * (float)GD.RandRange(0.90, 1.20);
     }
 
     public void PrimeBoomer(EnemyEntity enemy)
@@ -161,6 +240,7 @@ public sealed class EnemySystem
         enemy.IsPrimed = true;
         enemy.HitFlashTimer = 0.14f;
         enemy.FuseTimer = enemy.Spec.SpecialCooldown > 0f ? enemy.Spec.SpecialCooldown : 0.58f;
+        enemy.FuseVentTimer = 0.06f;
         OnBoomerPrimed?.Invoke(enemy.Position, enemy.Spec.SpecialRadius);
     }
 
@@ -227,11 +307,26 @@ public sealed class EnemySystem
                 DetonateBoomer(index);
                 return;
             }
+
+            enemy.FuseVentTimer -= deltaTime;
+            if (enemy.FuseVentTimer <= 0f)
+            {
+                float fuseDuration = enemy.Spec.SpecialCooldown > 0.05f ? enemy.Spec.SpecialCooldown : 0.58f;
+                float fuseProgress = 1f - Mathf.Clamp(enemy.FuseTimer / fuseDuration, 0f, 1f);
+                enemy.FuseVentTimer = Mathf.Lerp(0.11f, 0.055f, fuseProgress);
+                OnBoomerFuseVent?.Invoke(enemy.Position + new Vector2(0f, -enemy.JumpZ), fuseProgress);
+            }
         }
 
         if (enemy.IsLaunched)
         {
             UpdateLaunchedEnemy(index, enemy, arena, decals, deltaTime);
+            return;
+        }
+
+        if (enemy.KnockbackStaggerTimer > 0f)
+        {
+            UpdateKnockedBackEnemy(enemy, arena, decals, deltaTime);
             return;
         }
 
@@ -260,6 +355,12 @@ public sealed class EnemySystem
             return;
         }
 
+        if (enemy.Kind == EnemyKind.Charger)
+        {
+            UpdateCharger(index, enemy, target, bestDistanceSq, arena, decals, deltaTime);
+            return;
+        }
+
         UpdateChasingEnemy(index, enemy, target, arena, deltaTime);
     }
 
@@ -268,6 +369,7 @@ public sealed class EnemySystem
         enemy.HitFlashTimer = Mathf.Max(0f, enemy.HitFlashTimer - deltaTime);
         enemy.SlowTimer = Mathf.Max(0f, enemy.SlowTimer - deltaTime);
         enemy.DamageCooldown = Mathf.Max(0f, enemy.DamageCooldown - deltaTime);
+        enemy.KnockbackStaggerTimer = Mathf.Max(0f, enemy.KnockbackStaggerTimer - deltaTime);
     }
 
     private bool ApplyBurnDamageOverTime(int index, EnemyEntity enemy, float deltaTime)
@@ -333,6 +435,22 @@ public sealed class EnemySystem
         else
         {
             decals.AddSplat(enemy.Position, 4.5f, new Color(0.28f, 0.42f, 0.16f, 0.36f), 10f);
+        }
+    }
+
+    private static void UpdateKnockedBackEnemy(
+        EnemyEntity enemy,
+        ArenaBounds arena,
+        GroundDecalLayer decals,
+        float deltaTime)
+    {
+        Vector2 prevPos = enemy.Position;
+        enemy.Position = arena.ClampPoint(enemy.Position + enemy.Velocity * deltaTime, enemy.Radius);
+        enemy.Velocity *= Mathf.Exp(-9.5f * deltaTime);
+
+        if (enemy.Velocity.LengthSquared() > 9500f && prevPos.DistanceSquaredTo(enemy.Position) > 4f)
+        {
+            decals.AddTireTrack(prevPos, enemy.Position, isDrifting: true, isNitroActive: false);
         }
     }
 
@@ -443,6 +561,215 @@ public sealed class EnemySystem
         }
     }
 
+    private void UpdateCharger(
+        int index,
+        EnemyEntity enemy,
+        ConvoyUnit target,
+        float bestDistanceSq,
+        ArenaBounds arena,
+        GroundDecalLayer decals,
+        float deltaTime)
+    {
+        switch (enemy.ChargeState)
+        {
+            case ChargerState.Approaching:
+            {
+                enemy.ActionTimer = Mathf.Max(0f, enemy.ActionTimer - deltaTime);
+                UpdateChasingEnemy(index, enemy, target, arena, deltaTime);
+
+                float triggerRange = GameConfig.ChargerTriggerRange;
+                if (enemy.ActionTimer > 0f || bestDistanceSq > triggerRange * triggerRange)
+                {
+                    return;
+                }
+
+                if (_chargerAttackTokens.Count >= GameConfig.ChargerMaxSimultaneousActive)
+                {
+                    enemy.ActionTimer = 0.45f;
+                    return;
+                }
+
+                Vector2 aimPoint = ComputeChargerAimPoint(enemy.Position, target, arena);
+                Vector2 toAim = aimPoint - enemy.Position;
+                Vector2 dir = toAim.LengthSquared() > 1f
+                    ? toAim.Normalized()
+                    : Vector2.FromAngle(enemy.Angle);
+
+                float dashDistance = GetChargerDashDistance(enemy);
+                Vector2 projectedEnd = arena.RaycastSegmentToBounds(enemy.Position, dir, dashDistance, enemy.Radius);
+                if (enemy.Position.DistanceSquaredTo(projectedEnd) < 55f * 55f)
+                {
+                    enemy.ActionTimer = 0.35f;
+                    return;
+                }
+
+                _chargerAttackTokens.Add(index);
+                enemy.ChargeState = ChargerState.Windup;
+                enemy.ChargeDuration = GameConfig.ChargerWindupSec;
+                enemy.ChargeTimer = GameConfig.ChargerWindupSec;
+                enemy.ChargeDir = dir;
+                enemy.ChargeStartPos = enemy.Position;
+                enemy.ChargeEndPos = projectedEnd;
+                enemy.ChargeTrailTimer = 0f;
+                enemy.ChargeHitWall = false;
+                enemy.Angle = dir.Angle();
+
+                OnChargerWindupStarted?.Invoke(enemy.Position, dir);
+                break;
+            }
+
+            case ChargerState.Windup:
+            {
+                enemy.ChargeTimer -= deltaTime;
+                float progress = enemy.ChargerWindupProgress;
+
+                // 蓄力前段微调追踪目标，后段彻底锁定直线路径，确保玩家有清晰的转向躲避窗口。
+                if (progress < GameConfig.ChargerTrackLockRatio)
+                {
+                    Vector2 aimPoint = ComputeChargerAimPoint(enemy.Position, target, arena);
+                    Vector2 toAim = aimPoint - enemy.Position;
+                    if (toAim.LengthSquared() > 4f)
+                    {
+                        float nextAngle = Mathf.LerpAngle(enemy.ChargeDir.Angle(), toAim.Angle(), 9.5f * deltaTime);
+                        enemy.ChargeDir = Vector2.FromAngle(nextAngle);
+                    }
+                }
+
+                enemy.Angle = enemy.ChargeDir.Angle();
+                enemy.Velocity *= Mathf.Exp(-12f * deltaTime);
+
+                Vector2 coilBack = progress is > 0.22f and < 0.84f
+                    ? -enemy.ChargeDir * (14f * deltaTime)
+                    : Vector2.Zero;
+                enemy.Position = arena.ClampPoint(enemy.Position + enemy.Velocity * deltaTime + coilBack, enemy.Radius);
+                enemy.ChargeStartPos = enemy.Position;
+                enemy.ChargeEndPos = arena.RaycastSegmentToBounds(
+                    enemy.Position,
+                    enemy.ChargeDir,
+                    GetChargerDashDistance(enemy),
+                    enemy.Radius);
+
+                if (enemy.ChargeTimer > 0f)
+                {
+                    return;
+                }
+
+                float dashDistance = GetChargerDashDistance(enemy);
+                float slowMul = enemy.SlowTimer > 0f ? 0.78f : 1f;
+                float dashSpeed = GameConfig.ChargerDashSpeed * slowMul;
+                float dashDuration = dashDistance / Mathf.Max(120f, dashSpeed);
+
+                enemy.ChargeState = ChargerState.Charging;
+                enemy.ChargeDuration = dashDuration;
+                enemy.ChargeTimer = dashDuration;
+                enemy.ChargeStartPos = enemy.Position;
+                enemy.ChargeEndPos = arena.RaycastSegmentToBounds(enemy.Position, enemy.ChargeDir, dashDistance, enemy.Radius);
+                enemy.ChargeTrailTimer = 0f;
+                enemy.ChargeHitWall = false;
+                enemy.Velocity = enemy.ChargeDir * dashSpeed;
+
+                OnChargerDashStarted?.Invoke(enemy.Position, enemy.ChargeDir);
+                break;
+            }
+
+            case ChargerState.Charging:
+            {
+                enemy.ChargeTimer -= deltaTime;
+                float slowMul = enemy.SlowTimer > 0f ? 0.78f : 1f;
+                float dashSpeed = GameConfig.ChargerDashSpeed * slowMul;
+                enemy.Velocity = enemy.ChargeDir * dashSpeed;
+                enemy.Angle = enemy.ChargeDir.Angle();
+
+                Vector2 prevPos = enemy.Position;
+                Vector2 nextPos = prevPos + enemy.Velocity * deltaTime;
+                bool hitWall = arena.TryResolveWallHit(nextPos, enemy.Radius, out Vector2 clampedPos, out Vector2 wallNormals);
+                enemy.Position = clampedPos;
+
+                float movedDist = prevPos.DistanceTo(clampedPos);
+                if (movedDist > 0.2f)
+                {
+                    enemy.IsWalking = true;
+                    enemy.WalkDistance += movedDist * 1.35f;
+
+                    Vector2 sideOffset = enemy.ChargeDir.Orthogonal() * 4.2f;
+                    decals.AddTireTrack(prevPos - sideOffset, clampedPos - sideOffset, isDrifting: true, isNitroActive: false);
+                    decals.AddTireTrack(prevPos + sideOffset, clampedPos + sideOffset, isDrifting: true, isNitroActive: false);
+                }
+
+                enemy.ChargeTrailTimer -= deltaTime;
+                if (enemy.ChargeTrailTimer <= 0f)
+                {
+                    enemy.ChargeTrailTimer = 0.042f;
+                    OnChargerDashTrail?.Invoke(enemy.Position - enemy.ChargeDir * (enemy.Radius * 0.65f), enemy.ChargeDir);
+                }
+
+                if (hitWall)
+                {
+                    Vector2 inwardNormal = wallNormals.LengthSquared() > 0.01f
+                        ? wallNormals.Normalized()
+                        : -enemy.ChargeDir;
+
+                    _chargerAttackTokens.Remove(index);
+                    enemy.ChargeState = ChargerState.Recovering;
+                    enemy.ChargeDuration = GameConfig.ChargerWallStunSec;
+                    enemy.ChargeTimer = GameConfig.ChargerWallStunSec;
+                    enemy.ChargeHitWall = true;
+                    enemy.Velocity = inwardNormal * 88f;
+                    enemy.ActionTimer = enemy.Spec.SpecialCooldown * (float)GD.RandRange(0.95, 1.25);
+
+                    decals.AddCrater(enemy.Position, 16f, maxAge: 12f);
+                    OnChargerWallCrashed?.Invoke(enemy.Position, inwardNormal);
+                    return;
+                }
+
+                if (enemy.ChargeTimer <= 0f)
+                {
+                    _chargerAttackTokens.Remove(index);
+                    enemy.ChargeState = ChargerState.Recovering;
+                    enemy.ChargeDuration = GameConfig.ChargerRecoverySec;
+                    enemy.ChargeTimer = GameConfig.ChargerRecoverySec;
+                    enemy.ChargeHitWall = false;
+                    enemy.Velocity *= 0.68f;
+                    enemy.ActionTimer = enemy.Spec.SpecialCooldown * (float)GD.RandRange(0.85, 1.15);
+                }
+                break;
+            }
+
+            case ChargerState.Recovering:
+            {
+                enemy.ChargeTimer -= deltaTime;
+                Vector2 prevPos = enemy.Position;
+                enemy.Velocity *= Mathf.Exp(-6.8f * deltaTime);
+                enemy.Position = arena.ClampPoint(enemy.Position + enemy.Velocity * deltaTime, enemy.Radius);
+
+                if (enemy.Velocity.LengthSquared() > 4500f && prevPos.DistanceSquaredTo(enemy.Position) > 2f)
+                {
+                    decals.AddTireTrack(prevPos, enemy.Position, isDrifting: true, isNitroActive: false);
+                }
+
+                if (enemy.ChargeTimer <= 0f)
+                {
+                    enemy.ChargeState = ChargerState.Approaching;
+                    enemy.ChargeHitWall = false;
+                }
+                break;
+            }
+        }
+    }
+
+    private static float GetChargerDashDistance(EnemyEntity enemy)
+    {
+        return enemy.Spec.SpecialRadius > 10f ? enemy.Spec.SpecialRadius : GameConfig.ChargerDashDistance;
+    }
+
+    private static Vector2 ComputeChargerAimPoint(Vector2 chargerPos, ConvoyUnit target, ArenaBounds arena)
+    {
+        float distance = chargerPos.DistanceTo(target.Position);
+        float leadTime = Mathf.Clamp(distance / 750f, 0.08f, 0.24f);
+        Vector2 leadOffset = (target.Velocity * leadTime).LimitLength(42f);
+        return arena.ClampPoint(target.Position + leadOffset, 18f);
+    }
+
     private bool SpawnEnemy(EnemyKind kind, Vector2 position)
     {
         EnemySpec spec = EnemyCatalog.Get(kind);
@@ -468,6 +795,10 @@ public sealed class EnemySystem
 
         enemy.Active = false;
         enemy.IsPrimed = false;
+        _chargerAttackTokens.Remove(index);
+        enemy.ChargeState = ChargerState.Approaching;
+        enemy.ChargeTimer = 0f;
+        enemy.ChargeHitWall = false;
         TotalKills++;
         WaveKills++;
         OnEnemyKilled?.Invoke(enemy, killDir);

@@ -11,7 +11,8 @@ public enum EnemyKind
     Runner = 1,
     Brute = 2,
     Boomer = 3,
-    Spitter = 4
+    Spitter = 4,
+    Charger = 5
 }
 
 /// <summary>
@@ -48,61 +49,61 @@ public static class EnemyCatalog
         {
             Kind = EnemyKind.Walker,
             AssetKey = "zombie_walker",
-            DisplayName = "普通行尸",
-            MaxHp = 28f,
+            DisplayName = "感染者",
+            MaxHp = 112f,
             Radius = 6.5f,
             MoveSpeed = 54f,
             SpeedJitter = 7f,
-            ContactDamage = 7f,
+            ContactDamage = 10f,
             Mass = 0.70f,
-            ScrapDrop = 2,
-            ScrapDropChance = 0.55f,
-            NitroOnKill = 1.2f
+            ScrapDrop = 1,
+            ScrapDropChance = 0.3f,
+            NitroOnKill = 0
         },
         [EnemyKind.Runner] = new EnemySpec
         {
             Kind = EnemyKind.Runner,
             AssetKey = "zombie_runner",
-            DisplayName = "疾奔感染者",
-            MaxHp = 22f,
+            DisplayName = "迅捷感染者",
+            MaxHp = 88f,
             Radius = 6.5f,
             MoveSpeed = 98f,
             SpeedJitter = 9f,
-            ContactDamage = 10f,
+            ContactDamage = 14f,
             Mass = 0.65f,
-            ScrapDrop = 3,
-            ScrapDropChance = 0.65f,
-            NitroOnKill = 1.4f
+            ScrapDrop = 2,
+            ScrapDropChance = 0.3f,
+            NitroOnKill = 0
         },
         [EnemyKind.Brute] = new EnemySpec
         {
             Kind = EnemyKind.Brute,
             AssetKey = "zombie_brute",
-            DisplayName = "重装暴君",
-            MaxHp = 210f,
+            DisplayName = "重型突变体",
+            MaxHp = 840f,
             Radius = 11.5f,
             MoveSpeed = 46f,
             SpeedJitter = 3f,
-            ContactDamage = 22f,
+            ContactDamage = 30f,
             Mass = 2.40f,
-            ScrapDrop = 10,
+            ScrapDrop = 5,
             ScrapDropChance = 1.00f,
-            NitroOnKill = 7.0f
+            NitroOnKill = 0
         },
         [EnemyKind.Boomer] = new EnemySpec
         {
             Kind = EnemyKind.Boomer,
             AssetKey = "zombie_boomer",
-            DisplayName = "自爆油罐怪",
-            MaxHp = 44f,
+            DisplayName = "燃料自爆体",
+            MaxHp = 176f,
             Radius = 9.0f,
             MoveSpeed = 50f,
             SpeedJitter = 5f,
-            ContactDamage = 11f,
+            ContactDamage = 15f,
             Mass = 0.95f,
-            ScrapDrop = 5,
+            ScrapDrop = 3,
             ScrapDropChance = 1.00f,
-            NitroOnKill = 3.0f,
+            NitroOnKill = 0,
             SpecialDamage = 20f,
             SpecialRadius = 70f,
             SpecialCooldown = 0.58f
@@ -111,19 +112,37 @@ public static class EnemyCatalog
         {
             Kind = EnemyKind.Spitter,
             AssetKey = "zombie_spitter",
-            DisplayName = "酸液喷吐怪",
-            MaxHp = 36f,
+            DisplayName = "酸液喷吐体",
+            MaxHp = 144f,
             Radius = 7.5f,
             MoveSpeed = 62f,
             SpeedJitter = 5f,
-            ContactDamage = 6f,
+            ContactDamage = 9f,
             Mass = 0.72f,
-            ScrapDrop = 4,
+            ScrapDrop = 3,
             ScrapDropChance = 1.00f,
-            NitroOnKill = 1.8f,
+            NitroOnKill = 0,
             SpecialDamage = 7f,
-            SpecialRadius = 40f,
+            SpecialRadius = CombatConfig.Acid.PoolRadius,
             SpecialCooldown = 6.20f
+        },
+        [EnemyKind.Charger] = new EnemySpec
+        {
+            Kind = EnemyKind.Charger,
+            AssetKey = "zombie_charger",
+            DisplayName = "冲锋者",
+            MaxHp = 310f,
+            Radius = 9.5f,
+            MoveSpeed = 68f,
+            SpeedJitter = 5f,
+            ContactDamage = 16f,
+            Mass = 1.65f,
+            ScrapDrop = 5,
+            ScrapDropChance = 1.00f,
+            NitroOnKill = 0,
+            SpecialDamage = 36f,
+            SpecialRadius = GameConfig.ChargerDashDistance,
+            SpecialCooldown = 3.60f
         }
     };
 

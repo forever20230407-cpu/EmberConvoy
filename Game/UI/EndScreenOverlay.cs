@@ -132,13 +132,20 @@ public partial class EndScreenOverlay : CanvasLayer
                 _ui.CreatePanel(slotTexture, 24f, 6f, 6f, out VBoxContainer podBody, separation: 2));
             pod.CustomMinimumSize = new Vector2(48f, 48f);
 
+            string iconKey = unit.IsMainTractor
+                ? "icon_convoy"
+                : unit.HasActiveGenerator
+                    ? "icon_role_gen"
+                    : unit.IsWhipSpecialist
+                        ? "icon_role_saw"
+                        : "icon_role_gun";
             TextureRect roleIcon = PixelUi.AddChildNode(
                 podBody,
-                _ui.CreateIcon(PixelUi.GetRoleIconKey(unit.CarriageType, unit.IsMainTractor), 18f));
+                _ui.CreateIcon(iconKey, 18f));
             roleIcon.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
 
-            string tierText = unit.IsMainTractor ? "CMD" : $"T{unit.Tier}";
-            Color tierColor = unit.IsMainTractor ? PixelUi.EmberBright : PixelUi.GetTierColor(unit.Tier);
+            string tierText = unit.IsMainTractor ? "CMD" : $"{unit.MountedCount}/{unit.MountedModules.Length}";
+            Color tierColor = unit.IsMainTractor ? PixelUi.EmberBright : PixelUi.GetTierColor(unit.DisplayTier);
             podBody.AddChild(_ui.CreateLabel(
                 tierText,
                 10,
@@ -181,12 +188,14 @@ public partial class EndScreenOverlay : CanvasLayer
         PixelUi.AddChildNode(
             body,
             _ui.CreatePanel("panel_inspector", 24f, 14f, 12f, out VBoxContainer briefingBody, separation: 8, passInput: true));
-        briefingBody.AddChild(_ui.CreateLabel("▸ 驾驶重装牵引车突围尸潮，急转甩尾绞杀敌人。", 13, PixelUi.TextSecondary, usePixelFont: false, wrap: true));
-        briefingBody.AddChild(_ui.CreateLabel("▸ 每波后进入车队商店，挂接车厢、调序光环并三合一升阶。", 13, PixelUi.TextSecondary, usePixelFont: false, wrap: true));
-        briefingBody.AddChild(_ui.CreateLabel("▸ 按住 SPACE / SHIFT 氮气冲撞，撞碎尸群回收废铁。", 13, PixelUi.TextSecondary, usePixelFont: false, wrap: true));
+        briefingBody.AddChild(_ui.CreateLabel("▸ 主战车可更换多种顶置主炮（自动开火 + 左键主动重炮）并支持二合一升阶。", 13, PixelUi.TextSecondary, usePixelFont: false, wrap: true));
+        briefingBody.AddChild(_ui.CreateLabel("▸ 商店购入车厢平台与装载模块：在车厢装载位自由加装机枪、重炮与发电机。", 13, PixelUi.TextSecondary, usePixelFont: false, wrap: true));
+        briefingBody.AddChild(_ui.CreateLabel("▸ 搭配发电机与超导车厢建立富余供电超频，注意主战车的牵引载重上限。", 13, PixelUi.TextSecondary, usePixelFont: false, wrap: true));
+        briefingBody.AddChild(_ui.CreateLabel("▸ 左键释放主车炮台主动技，SPACE / SHIFT 氮气冲锋并二合一升阶零件。", 13, PixelUi.TextSecondary, usePixelFont: false, wrap: true));
 
         HBoxContainer keysRow = PixelUi.AddChildNode(body, PixelUi.CreateHBox(14, passInput: true));
         keysRow.AddChild(_ui.CreateKeycapHint("WASD", "转向"));
+        keysRow.AddChild(_ui.CreateKeycapHint("LMB", "炮击 (-10能量)"));
         keysRow.AddChild(_ui.CreateKeycapHint("SPACE", "氮气"));
         keysRow.AddChild(_ui.CreateKeycapHint("ESC", "暂停"));
 
@@ -194,7 +203,7 @@ public partial class EndScreenOverlay : CanvasLayer
 
         Button startBtn = PixelUi.AddChildNode(
             body,
-            _ui.CreateButton("点火出击 · 启动车队 [ENTER]", UiTone.Ember, "icon_launch", 17, 18f, 12f, () => OnStartRunClicked?.Invoke()));
+            _ui.CreateButton("启动车队 [ENTER]", UiTone.Ember, "icon_launch", 17, 18f, 12f, () => OnStartRunClicked?.Invoke()));
         startBtn.CustomMinimumSize = new Vector2(0f, 52f);
     }
 
@@ -206,9 +215,9 @@ public partial class EndScreenOverlay : CanvasLayer
         _pausePanel.CustomMinimumSize = new Vector2(360f, 0f);
         _pausePanel.Visible = false;
 
-        body.AddChild(_ui.CreateLabel("作战已暂停", 22, PixelUi.TextPrimary, align: HorizontalAlignment.Center));
+        body.AddChild(_ui.CreateLabel("已暂停", 22, PixelUi.TextPrimary, align: HorizontalAlignment.Center));
         body.AddChild(_ui.CreateHazardStrip(6f));
-        body.AddChild(_ui.CreateButton("恢复作战 [ESC]", UiTone.Ember, "icon_launch", 15, 16f, 10f, () => OnResumeClicked?.Invoke()));
+        body.AddChild(_ui.CreateButton("继续游戏 [ESC]", UiTone.Ember, "icon_launch", 15, 16f, 10f, () => OnResumeClicked?.Invoke()));
 
         _muteBtn = PixelUi.AddChildNode(
             body,
@@ -217,7 +226,7 @@ public partial class EndScreenOverlay : CanvasLayer
             body,
             _ui.CreateButton("震动：开启", UiTone.Ion, null, 14, 14f, 8f, () => OnToggleShakeClicked?.Invoke()));
 
-        body.AddChild(_ui.CreateButton("重新开始本局", UiTone.Danger, "icon_reroll", 14, 14f, 8f, () => OnRestartRunClicked?.Invoke()));
+        body.AddChild(_ui.CreateButton("重新开始", UiTone.Danger, "icon_reroll", 14, 14f, 8f, () => OnRestartRunClicked?.Invoke()));
     }
 
     private void BuildGameOverPanel()
@@ -228,13 +237,13 @@ public partial class EndScreenOverlay : CanvasLayer
         _gameOverPanel.CustomMinimumSize = new Vector2(500f, 0f);
         _gameOverPanel.Visible = false;
 
-        body.AddChild(_ui.CreateLabel("主车头已被摧毁", 24, PixelUi.AlertSoft, align: HorizontalAlignment.Center));
+        body.AddChild(_ui.CreateLabel("牵引车已被摧毁", 24, PixelUi.AlertSoft, align: HorizontalAlignment.Center));
         body.AddChild(_ui.CreateHazardStrip(8f));
 
         HBoxContainer statsGrid = PixelUi.AddChildNode(body, PixelUi.CreateHBox(10));
-        _goWaveLbl = AddGameOverStatPod(statsGrid, "icon_wave", "抵达波次", PixelUi.EmberBright);
-        _goKillsLbl = AddGameOverStatPod(statsGrid, "icon_skull", "累计击杀", PixelUi.AlertSoft);
-        _goFleetLbl = AddGameOverStatPod(statsGrid, "icon_convoy", "最终编队", PixelUi.IonCore);
+        _goWaveLbl = AddGameOverStatPod(statsGrid, "icon_wave", "到达波次", PixelUi.EmberBright);
+        _goKillsLbl = AddGameOverStatPod(statsGrid, "icon_skull", "击杀数量", PixelUi.AlertSoft);
+        _goFleetLbl = AddGameOverStatPod(statsGrid, "icon_convoy", "最终编组", PixelUi.IonCore);
 
         PixelUi.AddChildNode(
             body,
@@ -244,7 +253,7 @@ public partial class EndScreenOverlay : CanvasLayer
 
         Button restartBtn = PixelUi.AddChildNode(
             body,
-            _ui.CreateButton("重新部署车队 [ENTER]", UiTone.Ember, "icon_launch", 16, 18f, 10f, () => OnRestartRunClicked?.Invoke()));
+            _ui.CreateButton("重新开始 [ENTER]", UiTone.Ember, "icon_launch", 16, 18f, 10f, () => OnRestartRunClicked?.Invoke()));
         restartBtn.CustomMinimumSize = new Vector2(0f, 48f);
     }
 
