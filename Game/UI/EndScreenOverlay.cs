@@ -15,6 +15,7 @@ public partial class EndScreenOverlay : CanvasLayer
     public event Action? OnResumeClicked;
     public event Action? OnToggleMuteClicked;
     public event Action? OnToggleShakeClicked;
+    public event Action? OnReturnToMenuClicked;
 
     private PixelUi _ui = null!;
     private Control _root = null!;
@@ -227,6 +228,7 @@ public partial class EndScreenOverlay : CanvasLayer
             _ui.CreateButton("震动：开启", UiTone.Ion, null, 14, 14f, 8f, () => OnToggleShakeClicked?.Invoke()));
 
         body.AddChild(_ui.CreateButton("重新开始", UiTone.Danger, "icon_reroll", 14, 14f, 8f, () => OnRestartRunClicked?.Invoke()));
+        body.AddChild(_ui.CreateButton("返回主菜单", UiTone.Neutral, null, 14, 14f, 8f, () => OnReturnToMenuClicked?.Invoke()));
     }
 
     private void BuildGameOverPanel()
@@ -255,6 +257,8 @@ public partial class EndScreenOverlay : CanvasLayer
             body,
             _ui.CreateButton("重新开始 [ENTER]", UiTone.Ember, "icon_launch", 16, 18f, 10f, () => OnRestartRunClicked?.Invoke()));
         restartBtn.CustomMinimumSize = new Vector2(0f, 48f);
+
+        body.AddChild(_ui.CreateButton("返回主菜单", UiTone.Neutral, null, 14, 14f, 8f, () => OnReturnToMenuClicked?.Invoke()));
     }
 
     private Label AddGameOverStatPod(HBoxContainer parent, string iconKey, string caption, Color valueColor)

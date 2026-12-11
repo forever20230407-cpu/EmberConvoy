@@ -40,6 +40,8 @@ public partial class GameRoot : Node2D
     private bool _nitroBoostPlayedForHold;
     private float _hitstopTimer;
     private float _worldElapsed;
+    private ColorRect? _sceneFadeRect;
+    private float _sceneFadeAlpha = 1f;
 
     public override void _Ready()
     {
@@ -52,7 +54,13 @@ public partial class GameRoot : Node2D
 
         CreateSceneChildren();
         WireAllEvents();
-        EnterTitleState();
+
+        GameSettings.ApplyAudioBuses();
+        _sfx.Muted = GameSettings.Muted;
+        _camera.ShakeEnabled = GameSettings.ShakeEnabled;
+
+        CreateSceneFadeOverlay();
+        StartNewRun();
 #if DEBUG
         foreach (string arg in OS.GetCmdlineUserArgs())
             if (arg == "--boss-debug")
@@ -109,6 +117,7 @@ public partial class GameRoot : Node2D
 
         if (!BossIntroPlaying && !BossDeathPlaying) _worldElapsed += deltaTime;
         UpdateBossPresentation(deltaTime);
+        UpdateSceneFadeOverlay(deltaTime);
 
         _hazards.RenderFrame(
             _combat.AcidPools,
@@ -274,6 +283,7 @@ public partial class GameRoot : Node2D
         _modals.OnResumeClicked += HandleResumeClicked;
         _modals.OnToggleMuteClicked += HandleToggleMuteClicked;
         _modals.OnToggleShakeClicked += HandleToggleShakeClicked;
+        _modals.OnReturnToMenuClicked += HandleReturnToMenuClicked;
     }
 
     private void WireShopEvents()
@@ -506,7 +516,8 @@ public partial class GameRoot : Node2D
 
     private void HandleToggleMuteClicked()
     {
-        _sfx.Muted = !_sfx.Muted;
+        GameSettings.Muted = !_sfx.Muted;
+        _sfx.Muted = GameSettings.Muted;
         if (!_sfx.Muted)
         {
             _sfx.Play(SoundCue.UiInteract);
@@ -516,9 +527,46 @@ public partial class GameRoot : Node2D
 
     private void HandleToggleShakeClicked()
     {
-        _camera.ShakeEnabled = !_camera.ShakeEnabled;
+        GameSettings.ShakeEnabled = !_camera.ShakeEnabled;
+        _camera.ShakeEnabled = GameSettings.ShakeEnabled;
         _sfx.Play(SoundCue.UiInteract);
         _modals.UpdatePauseButtons(_sfx.Muted, _camera.ShakeEnabled);
+    }
+
+    private void HandleReturnToMenuClicked()
+    {
+        _sfx.StopBossMusic();
+        GetTree().ChangeSceneToFile("res://Scenes/MainMenu.tscn");
+    }
+
+    private void CreateSceneFadeOverlay()
+    {
+        var layer = new CanvasLayer { Name = "SceneEntryFadeLayer", Layer = 60 };
+        AddChild(layer);
+        _sceneFadeRect = new ColorRect
+        {
+            AnchorRight = 1f,
+            AnchorBottom = 1f,
+            Color = new Color(0f, 0f, 0f, 1f),
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        layer.AddChild(_sceneFadeRect);
+        _sceneFadeAlpha = 1f;
+    }
+
+    private void UpdateSceneFadeOverlay(float dt)
+    {
+        if (_sceneFadeRect == null || _sceneFadeAlpha <= 0f)
+        {
+            return;
+        }
+
+        _sceneFadeAlpha = Mathf.Max(0f, _sceneFadeAlpha - dt / 0.55f);
+        _sceneFadeRect.Color = new Color(0f, 0f, 0f, _sceneFadeAlpha * _sceneFadeAlpha);
+        if (_sceneFadeAlpha <= 0f)
+        {
+            _sceneFadeRect.Visible = false;
+        }
     }
 
     private void NotifyShopActionSucceeded(SoundCue cue, string message, Color toastColor)

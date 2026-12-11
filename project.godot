@@ -12,7 +12,7 @@ config_version=5
 
 config/name="余烬车队 · Ember Convoy"
 config/description="2D Top-Down Wasteland Modularism Convoy Arena Survivor"
-run/main_scene="res://Scenes/Main.tscn"
+run/main_scene="res://Scenes/MainMenu.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 config/icon="res://icon.svg"
 

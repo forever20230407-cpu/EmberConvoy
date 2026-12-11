@@ -35,9 +35,7 @@ public partial class SoundSystem : Node2D
         set
         {
             _muted = value;
-            AudioServer.SetBusMute(AudioServer.GetBusIndex("Combat"), value);
-            AudioServer.SetBusMute(AudioServer.GetBusIndex("UI"), value);
-            AudioServer.SetBusMute(AudioServer.GetBusIndex("Music"), value);
+            GameSettings.Muted = value;
             if (!value)
             {
                 return;

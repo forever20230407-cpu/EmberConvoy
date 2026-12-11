@@ -1,0 +1,137 @@
+{
+  "menu_offroad_rig": {
+    "texture": "menu_offroad_rig_stack.png",
+    "frame_w": 88,
+    "frame_h": 88,
+    "slices": 36,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 2.466
+  },
+  "menu_trailer_crates": {
+    "texture": "menu_trailer_crates_stack.png",
+    "frame_w": 76,
+    "frame_h": 76,
+    "slices": 26,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 1.79
+  },
+  "menu_trailer_fuel": {
+    "texture": "menu_trailer_fuel_stack.png",
+    "frame_w": 76,
+    "frame_h": 76,
+    "slices": 28,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 1.93
+  },
+  "menu_trailer_tarp": {
+    "texture": "menu_trailer_tarp_stack.png",
+    "frame_w": 76,
+    "frame_h": 76,
+    "slices": 26,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 1.747
+  },
+  "prop_dead_tree_a": {
+    "texture": "prop_dead_tree_a_stack.png",
+    "frame_w": 72,
+    "frame_h": 72,
+    "slices": 38,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 3.636
+  },
+  "prop_dead_tree_b": {
+    "texture": "prop_dead_tree_b_stack.png",
+    "frame_w": 72,
+    "frame_h": 72,
+    "slices": 34,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 3.252
+  },
+  "prop_utility_pole": {
+    "texture": "prop_utility_pole_stack.png",
+    "frame_w": 64,
+    "frame_h": 64,
+    "slices": 37,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 4.113
+  },
+  "prop_broken_sign": {
+    "texture": "prop_broken_sign_stack.png",
+    "frame_w": 56,
+    "frame_h": 56,
+    "slices": 32,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 2.891
+  },
+  "prop_dry_grass_a": {
+    "texture": "prop_dry_grass_a_stack.png",
+    "frame_w": 44,
+    "frame_h": 44,
+    "slices": 11,
+    "layer_step": 0.68,
+    "px_per_meter": 14.5,
+    "height_m": 1.011
+  },
+  "prop_dry_grass_b": {
+    "texture": "prop_dry_grass_b_stack.png",
+    "frame_w": 44,
+    "frame_h": 44,
+    "slices": 10,
+    "layer_step": 0.68,
+    "px_per_meter": 14.5,
+    "height_m": 0.883
+  },
+  "prop_rubble_a": {
+    "texture": "prop_rubble_a_stack.png",
+    "frame_w": 48,
+    "frame_h": 48,
+    "slices": 10,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 0.792
+  },
+  "prop_rubble_b": {
+    "texture": "prop_rubble_b_stack.png",
+    "frame_w": 48,
+    "frame_h": 48,
+    "slices": 8,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 0.66
+  },
+  "prop_rusted_car_wreck": {
+    "texture": "prop_rusted_car_wreck_stack.png",
+    "frame_w": 76,
+    "frame_h": 76,
+    "slices": 24,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 1.66
+  },
+  "prop_highway_sign_gantry": {
+    "texture": "prop_highway_sign_gantry_stack.png",
+    "frame_w": 76,
+    "frame_h": 76,
+    "slices": 31,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 3.082
+  },
+  "prop_barricade": {
+    "texture": "prop_barricade_stack.png",
+    "frame_w": 64,
+    "frame_h": 64,
+    "slices": 15,
+    "layer_step": 0.72,
+    "px_per_meter": 14.5,
+    "height_m": 1.17
+  }
+}
