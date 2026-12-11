@@ -11,7 +11,11 @@ public enum ProjectileKind
     Pellet = 1,
     Missile = 2,
     MortarShell = 3,
-    AcidGlob = 4
+    AcidGlob = 4,
+    SiegeBio,
+    SiegeHeavy,
+    SiegeSpore,
+    SiegeMine
 }
 
 /// <summary>
@@ -60,6 +64,8 @@ public sealed class ProjectileEntity
     public float Life;
     public float MaxLife;
     public float TrailTimer;
+    public float MineFuse;
+    public bool IsBossRound => Kind is >= ProjectileKind.SiegeBio and <= ProjectileKind.SiegeMine;
     public Color Color;
 }
 

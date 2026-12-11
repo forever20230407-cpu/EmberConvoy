@@ -5,11 +5,15 @@ namespace ConvoyArena.Data;
 /// <summary>
 /// 单个波次的刷怪参数定义。
 /// </summary>
+public readonly record struct TimedEnemySpawn(float Time, EnemyKind Kind, int Count, bool Required);
+
 public readonly record struct WaveDefinition(
     int WaveNumber,
     float SpawnRate,
     int MaxPopulation,
-    float WaveDuration);
+    float WaveDuration,
+    TimedEnemySpawn[]? TimedSpawns = null,
+    float ObjectiveSpawnRateMultiplier = 1f);
 
 /// <summary>
 /// 波次曲线、通关奖励与敌群构成配置。
@@ -20,7 +24,9 @@ public static class WaveConfig
     {
         new(WaveNumber: 1,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 30f),
         new(WaveNumber: 2,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 30f),
-        new(WaveNumber: 3,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 30f),
+        new(WaveNumber: 3,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 60f,
+            TimedSpawns: new[] { new TimedEnemySpawn(20f, EnemyKind.SiegeBeast, 1, Required: true) },
+            ObjectiveSpawnRateMultiplier: 0.5f),
         new(WaveNumber: 4,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 40f),
         new(WaveNumber: 5,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 44f),
         new(WaveNumber: 6,  SpawnRate: 10f,  MaxPopulation: 100, WaveDuration: 48f),

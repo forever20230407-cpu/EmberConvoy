@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ConvoyArena.Enemies.Boss;
 
 namespace ConvoyArena.Data;
 
@@ -12,7 +13,8 @@ public enum EnemyKind
     Brute = 2,
     Boomer = 3,
     Spitter = 4,
-    Charger = 5
+    Charger = 5,
+    SiegeBeast = 6
 }
 
 /// <summary>
@@ -45,6 +47,7 @@ public static class EnemyCatalog
 {
     private static readonly Dictionary<EnemyKind, EnemySpec> Specs = new()
     {
+        [EnemyKind.SiegeBeast] = BossDefinition.Enemy,
         [EnemyKind.Walker] = new EnemySpec
         {
             Kind = EnemyKind.Walker,

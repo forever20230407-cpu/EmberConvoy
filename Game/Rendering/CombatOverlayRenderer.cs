@@ -5,6 +5,7 @@ using ConvoyArena.Combat;
 using ConvoyArena.Convoy;
 using ConvoyArena.Data;
 using ConvoyArena.Enemies;
+using ConvoyArena.Enemies.Boss;
 
 namespace ConvoyArena.Rendering;
 
@@ -52,9 +53,11 @@ public partial class CombatOverlayRenderer : Node2D
     private float _manualSplashRadius = GameConfig.ManualAttackSplashRadius;
     private float _elapsedTime;
 
-    public void Initialize(Font? font)
+    public void Initialize(Font? font, SpriteAssetLibrary assets)
     {
         _font = font ?? ThemeDB.FallbackFont;
+        _bossAssets = assets;
+        TextureFilter = TextureFilterEnum.Nearest;
         ZIndex = 20;
     }
 
@@ -70,7 +73,8 @@ public partial class CombatOverlayRenderer : Node2D
         bool hasManualEnergy = true,
         float manualCooldownRatio = 0f,
         float manualSplashRadius = GameConfig.ManualAttackSplashRadius,
-        float elapsedTime = 0f)
+        float elapsedTime = 0f,
+        BossController? boss = null)
     {
         _units = units;
         _enemies = enemies;
@@ -84,12 +88,15 @@ public partial class CombatOverlayRenderer : Node2D
         _manualCooldownRatio = manualCooldownRatio;
         _manualSplashRadius = manualSplashRadius;
         _elapsedTime = elapsedTime;
+        _boss = boss;
         QueueRedraw();
     }
 
     public override void _Draw()
     {
+        DrawBossWarnings();
         DrawProjectiles();
+        DrawBossFragments();
         DrawEffects();
 
         if (_showOverheadBars)
@@ -124,6 +131,12 @@ public partial class CombatOverlayRenderer : Node2D
             ? projectile.Velocity.Normalized()
             : Vector2.Right;
         float progress = Mathf.Clamp(projectile.Life / Mathf.Max(0.01f, projectile.MaxLife), 0f, 1f);
+
+        if (projectile.IsBossRound)
+        {
+            DrawBossProjectile(projectile, direction, progress);
+            return;
+        }
 
         switch (projectile.Kind)
         {

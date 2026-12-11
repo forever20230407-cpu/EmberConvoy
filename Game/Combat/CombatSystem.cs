@@ -5,6 +5,7 @@ using ConvoyArena.Arena;
 using ConvoyArena.Convoy;
 using ConvoyArena.Data;
 using ConvoyArena.Enemies;
+using ConvoyArena.Enemies.Boss;
 using ConvoyArena.Rendering;
 
 namespace ConvoyArena.Combat;
@@ -218,7 +219,8 @@ public sealed class CombatSystem
         Vector2 aimWorldPos,
         bool manualFireRequested,
         bool manualFireJustPressed,
-        float deltaTime)
+        float deltaTime,
+        BossController? boss = null)
     {
         int snapshotCount = Mathf.Min(convoy.Units.Count, _aliveSnapshot.Length);
         for (int i = 0; i < snapshotCount; i++)
@@ -231,7 +233,8 @@ public sealed class CombatSystem
         UpdateManualAttack(convoy, enemies, arena, decals, aimWorldPos, manualFireRequested, manualFireJustPressed, deltaTime);
         UpdateConvoyWeapons(convoy, enemies, deltaTime);
         UpdateVehicleEnemyCollisions(convoy, enemies);
-        UpdateProjectiles(enemies, arena, decals, deltaTime);
+        boss?.Tick(convoy, arena, this, decals, deltaTime);
+        UpdateProjectiles(convoy, enemies, arena, decals, deltaTime);
         UpdateAcidPools(convoy, deltaTime);
         UpdateScraps(convoy, arena, deltaTime);
         _vfx.Update(deltaTime);
@@ -879,15 +882,17 @@ public sealed class CombatSystem
             || (unit.IsWhipSpecialist && closingSpeed >= CombatConfig.Ram.WhipSpecialistMinClosingSpeed)
             || (isNitroActive && closingSpeed >= CombatConfig.Ram.NitroMinClosingSpeed);
 
-        if (canRam)
+        if (canRam && (enemy.Kind != EnemyKind.SiegeBeast || enemy.DamageCooldown <= 0f))
         {
+            if (enemy.Kind == EnemyKind.SiegeBeast) enemy.DamageCooldown = CombatConfig.Ram.EnemyContactDamageCooldownSec;
             ApplyRamImpact(unit, enemyIndex, enemy, hitNormal, closingSpeed, isWhipCrushing, isNitroActive, enemies);
         }
         else if (enemy.DamageCooldown <= 0f)
         {
             enemy.DamageCooldown = CombatConfig.Ram.EnemyContactDamageCooldownSec;
             unit.ApplyDamage(enemy.ContactDamage);
-            enemy.Position += hitNormal * CombatConfig.Ram.EnemyContactPushbackDist;
+            if (enemy.Kind != EnemyKind.SiegeBeast)
+                enemy.Position += hitNormal * CombatConfig.Ram.EnemyContactPushbackDist;
         }
     }
 
@@ -935,7 +940,7 @@ public sealed class CombatSystem
 
         unit.BounceVelZ = Mathf.Max(unit.BounceVelZ, CombatConfig.Ram.UnitBounceVelZ);
 
-        bool isHeavyImpact = enemy.Kind is EnemyKind.Brute or EnemyKind.Charger || isWhipCrushing;
+        bool isHeavyImpact = enemy.Kind is EnemyKind.Brute or EnemyKind.Charger or EnemyKind.SiegeBeast || isWhipCrushing;
         OnRamImpactAudio?.Invoke(enemy.Position, isHeavyImpact, isFatal);
 
         float shakeAmount = enemy.Kind == EnemyKind.Brute
@@ -1035,7 +1040,125 @@ public sealed class CombatSystem
 
     // ==================== 弹道推进与命中结算 ====================
 
-    private void UpdateProjectiles(EnemySystem enemies, ArenaBounds arena, GroundDecalLayer decals, float deltaTime)
+    public bool HasBossAreaHazards
+    {
+        get
+        {
+            foreach (ProjectileEntity shot in Projectiles)
+                if (shot.Active && shot.Kind is ProjectileKind.SiegeSpore or ProjectileKind.SiegeMine)
+                    return true;
+            return false;
+        }
+    }
+
+    public void ClearBossHazards()
+    {
+        foreach (ProjectileEntity shot in Projectiles)
+            if (shot.Active && shot.IsBossRound) shot.Active = false;
+    }
+
+    public void FireBossRound(ProjectileKind kind, Vector2 origin, Vector2 velocity,
+        float damage, float radius, float life, Color color) =>
+        SpawnProjectile(true, kind, origin, velocity, damage, radius, 0f, life, color);
+
+    public void FireBossLob(Vector2 origin, Vector2 target, float flight, float radius, float damage, float fuse = 0f) =>
+        SpawnProjectile(true, ProjectileKind.SiegeSpore, origin, (target - origin) / flight,
+            damage, 6f, radius, flight, BossDefinition.BioColor, targetPos: target, mineFuse: fuse);
+
+    public void PlayBossCannon(Vector2 position, Vector2 direction)
+    {
+        Vector2 flash = position - direction * (BossDefinition.MuzzleDistance - BossDefinition.VisualMuzzleDistance)
+            - Vector2.Down * BossDefinition.MuzzleHeight;
+        _vfx.SpawnMuzzleFlash(flash, flash + direction * 13f, 9f, 0.11f, BossDefinition.HeavyColor);
+        OnWeaponFiredAudio?.Invoke(position, WeaponPattern.SawMortar, false);
+    }
+
+    public void PlayBossDeathBeat(EnemyEntity boss, int beat, GroundDecalLayer decals)
+    {
+        bool final = beat == BossDefinition.DeathBeats.Length - 1;
+        Vector2 offset = final ? Vector2.Zero : Vector2.FromAngle(boss.Angle + beat * 2.4f) * 16f;
+        Vector2 position = boss.Position + offset;
+        float radius = final ? 43f : 18f + beat * 4f;
+        ShowExplosion(position, radius, decals, BossDefinition.HeavyColor, useBrokenShockwave: final);
+        OnProjectileSplashAudio?.Invoke(position, radius);
+        if (final)
+        {
+            OnShakeRequested?.Invoke(0.36f);
+            _vfx.SpawnEnemyDeathSplat(boss, decals);
+            for (int pile = 0; pile < 6; pile++)
+            {
+                Vector2 dir = Vector2.FromAngle(pile * Mathf.Tau / 6f);
+                SpawnScrapDrop(boss.Position + dir * 10f, boss.Spec.ScrapDrop / 6, dir);
+            }
+        }
+    }
+
+    private void UpdateBossProjectile(ProjectileEntity shot, ConvoyController convoy, ArenaBounds arena,
+        GroundDecalLayer decals, float dt)
+    {
+        shot.Life = Mathf.Min(shot.Life + dt, shot.MaxLife);
+        if (shot.Kind is ProjectileKind.SiegeSpore or ProjectileKind.SiegeMine)
+        {
+            shot.Position = shot.StartPos + shot.Velocity * shot.Life;
+            if (shot.Life < shot.MaxLife) return;
+
+            if (shot.Kind == ProjectileKind.SiegeSpore && shot.MineFuse > 0f)
+            {
+                shot.Kind = ProjectileKind.SiegeMine;
+                shot.StartPos = shot.TargetPos;
+                shot.Position = shot.TargetPos;
+                shot.Velocity = Vector2.Zero;
+                shot.Life = 0f;
+                shot.MaxLife = shot.MineFuse;
+                return;
+            }
+
+            shot.Active = false;
+            ShowExplosion(shot.TargetPos, shot.SplashRadius, decals, BossDefinition.HeavyColor, useBrokenShockwave: true);
+            OnProjectileSplashAudio?.Invoke(shot.TargetPos, shot.SplashRadius);
+            foreach (ConvoyUnit unit in convoy.Units)
+            {
+                float reach = shot.SplashRadius + unit.CollisionRadius;
+                if (unit.IsAlive && unit.Position.DistanceSquaredTo(shot.TargetPos) <= reach * reach)
+                    unit.ApplyDamage(shot.Damage);
+            }
+            return;
+        }
+
+        Vector2 movement = shot.Velocity * dt;
+        ConvoyUnit? hit = null;
+        float firstContact = float.PositiveInfinity;
+        foreach (ConvoyUnit unit in convoy.Units)
+        {
+            if (!unit.IsAlive) continue;
+            float reach = unit.CollisionRadius + shot.Radius;
+            Vector2 unitMotion = unit.Velocity * dt;
+            Vector2 start = shot.Position - (unit.Position - unitMotion);
+            Vector2 relativeMotion = movement - unitMotion;
+            float c = start.LengthSquared() - reach * reach;
+            float a = relativeMotion.LengthSquared();
+            float b = start.Dot(relativeMotion);
+            float discriminant = b * b - a * c;
+            float contact = c <= 0f ? 0f : a > 0.0001f && discriminant >= 0f
+                ? (-b - Mathf.Sqrt(discriminant)) / a : -1f;
+            if (contact < 0f || contact > 1f || contact >= firstContact) continue;
+            hit = unit;
+            firstContact = contact;
+        }
+
+        if (hit != null)
+        {
+            hit.ApplyDamage(shot.Damage);
+            shot.Active = false;
+            _vfx.SpawnRing(shot.Position + movement * firstContact, 2f, shot.Radius * 2f, shot.Color, 1.2f, 0.15f);
+            return;
+        }
+
+        shot.Position += movement;
+        shot.Active = shot.Life < shot.MaxLife && !arena.IsOutside(shot.Position, -shot.Radius);
+    }
+
+    private void UpdateProjectiles(ConvoyController convoy, EnemySystem enemies, ArenaBounds arena, GroundDecalLayer decals, float deltaTime)
     {
         for (int i = 0; i < MaxProjectiles; i++)
         {
@@ -1045,7 +1168,10 @@ public sealed class CombatSystem
                 continue;
             }
 
-            UpdateSingleProjectile(projectile, enemies, arena, decals, deltaTime);
+            if (projectile.IsBossRound)
+                UpdateBossProjectile(projectile, convoy, arena, decals, deltaTime);
+            else
+                UpdateSingleProjectile(projectile, enemies, arena, decals, deltaTime);
         }
     }
 
@@ -1354,6 +1480,13 @@ public sealed class CombatSystem
         bool isHeavyArtillery = false,
         bool useBrokenShockwave = false)
     {
+        ShowExplosion(position, radius, decals, color, isHeavyArtillery, useBrokenShockwave);
+        return DamageEnemiesInRadius(position, radius, damage, ignite, slow: false, knockback, enemies, launchVelZ, triggerChain);
+    }
+
+    private void ShowExplosion(Vector2 position, float radius, GroundDecalLayer decals, Color color,
+        bool isHeavyArtillery = false, bool useBrokenShockwave = false)
+    {
         float craterRadius = radius * (isHeavyArtillery
             ? CombatConfig.Explosion.HeavyCraterRadiusRatio
             : CombatConfig.Explosion.NormalCraterRadiusRatio);
@@ -1362,7 +1495,6 @@ public sealed class CombatSystem
             : CombatConfig.Explosion.NormalCraterMaxAgeSec;
         decals.AddCrater(position, craterRadius, maxAge: craterAge);
         _vfx.SpawnRichExplosion(position, radius, color, isHeavyArtillery, useBrokenShockwave);
-        return DamageEnemiesInRadius(position, radius, damage, ignite, slow: false, knockback, enemies, launchVelZ, triggerChain);
     }
 
     private (int HitCount, int KillCount) DamageEnemiesInRadius(
@@ -1570,9 +1702,12 @@ public sealed class CombatSystem
         Vector2 targetPos = default,
         float knockback = CombatConfig.Explosion.DefaultKnockback,
         float launchVelZ = 0f,
-        bool isManualArtillery = false)
+        bool isManualArtillery = false,
+        float mineFuse = 0f)
     {
-        for (int i = 0; i < MaxProjectiles; i++)
+        int first = kind >= ProjectileKind.SiegeBio ? MaxProjectiles - 1 : 0;
+        int step = first == 0 ? 1 : -1;
+        for (int i = first; i >= 0 && i < MaxProjectiles; i += step)
         {
             if (Projectiles[i].Active)
             {
@@ -1596,6 +1731,7 @@ public sealed class CombatSystem
             projectile.Life = 0f;
             projectile.MaxLife = maxLife;
             projectile.TrailTimer = 0f;
+            projectile.MineFuse = mineFuse;
             projectile.Color = color;
             projectile.ApplyBurn = applyBurn;
             projectile.ApplyChainLightning = applyChainLightning;

@@ -5,6 +5,7 @@ using ConvoyArena.Combat;
 using ConvoyArena.Convoy;
 using ConvoyArena.Data;
 using ConvoyArena.Enemies;
+using ConvoyArena.Enemies.Boss;
 
 namespace ConvoyArena.Rendering;
 
@@ -46,6 +47,7 @@ public partial class ConvoyWorldRenderer : Node2D
     private Rect2 _cullRect;
     private float _elapsedTime;
     private bool _nitroActive;
+    private BossController? _boss;
 
     public void Initialize(SpriteAssetLibrary library)
     {
@@ -61,13 +63,15 @@ public partial class ConvoyWorldRenderer : Node2D
         Vector2 cameraCenter,
         float zoomScalar,
         float elapsedTime,
-        bool nitroActive)
+        bool nitroActive,
+        BossController? boss = null)
     {
         _units = units;
         _enemies = enemies;
         _scraps = scraps;
         _elapsedTime = elapsedTime;
         _nitroActive = nitroActive;
+        _boss = boss;
 
         Vector2 cullHalfSize = GetViewportRect().Size * 0.5f / Mathf.Max(0.25f, zoomScalar) + new Vector2(180f, 180f);
         _cullRect = new Rect2(cameraCenter - cullHalfSize, cullHalfSize * 2f);
@@ -115,6 +119,7 @@ public partial class ConvoyWorldRenderer : Node2D
         _drawQueue.Clear();
         EnqueueConvoyUnits();
         EnqueueVisibleEnemies();
+        EnqueueBoss();
         EnqueueVisibleScraps();
 
         if (_drawQueue.Count > 1)
@@ -154,6 +159,7 @@ public partial class ConvoyWorldRenderer : Node2D
         for (int i = 0; i < _enemies.Length; i++)
         {
             EnemyEntity enemy = _enemies[i];
+            if (enemy.Kind == EnemyKind.SiegeBeast) continue;
             if (!enemy.Active ||
                 !_cullRect.HasPoint(enemy.Position) ||
                 !_library.Enemies.TryGetValue(enemy.Kind, out PrerenderSpriteAsset? asset))
@@ -240,6 +246,23 @@ public partial class ConvoyWorldRenderer : Node2D
                 animFrame,
                 GetEnemyTint(enemy)));
         }
+    }
+
+    private void EnqueueBoss()
+    {
+        if (_boss is not { DeathFinished: false } boss || !_cullRect.HasPoint(boss.Entity.Position) ||
+            !_library.Enemies.TryGetValue(EnemyKind.SiegeBeast, out PrerenderSpriteAsset? asset))
+            return;
+
+        EnemyEntity enemy = boss.Entity;
+        float collapse = Mathf.SmoothStep(0.12f, 1f, boss.DeathProgress);
+        float stride = enemy.IsWalking ? Mathf.Sin(enemy.WalkDistance * 0.34f) * 0.7f : 0f;
+        Color tint = enemy.HitFlashTimer > 0f ? new Color(1.60f, 1.32f, 1.19f) : GetEnemyTint(enemy);
+        if (boss.State == SiegeState.Dead)
+            tint = new Color(tint.Darkened(collapse * 0.62f), 1f - collapse);
+        Vector2 center = enemy.Position + new Vector2(0f, stride + collapse * 8f);
+        _drawQueue.Add(new SpriteDrawCommand(enemy.Position.Y, asset, center, enemy.Angle, boss.Aim,
+            Recoil: 0f, 1f - collapse * 0.22f, AnimFrame: 0, tint));
     }
 
     private void EnqueueVisibleScraps()

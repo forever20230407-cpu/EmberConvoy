@@ -5,6 +5,7 @@ using ConvoyArena.Arena;
 using ConvoyArena.Convoy;
 using ConvoyArena.Core;
 using ConvoyArena.Data;
+using ConvoyArena.Enemies.Boss;
 using ConvoyArena.Rendering;
 
 namespace ConvoyArena.Enemies;
@@ -18,6 +19,17 @@ public sealed class EnemySystem
 
     public EnemyEntity[] Enemies { get; } = new EnemyEntity[PoolSize];
     public WaveSpawner Spawner { get; } = new();
+    public const int BossIndex = PoolSize - 1;
+    public EnemyEntity? ActiveBoss => Enemies[BossIndex].Active ? Enemies[BossIndex] : null;
+
+    public EnemyEntity SpawnBoss(EnemyKind kind, ConvoyController convoy, ArenaBounds arena)
+    {
+        EnemyEntity boss = Enemies[BossIndex];
+        boss.Reset(EnemyCatalog.Get(kind), BossController.FindSpawn(convoy, arena));
+        boss.Angle = (convoy.LeadPosition - boss.Position).Angle();
+        return boss;
+    }
+
     public int ActiveCount { get; private set; }
     public int TotalKills { get; private set; }
     public int WaveKills { get; private set; }
@@ -73,7 +85,7 @@ public sealed class EnemySystem
 
     public void QueryGrid(Vector2 center, float radius, List<int> results)
     {
-        _grid.Query(center, radius, results);
+        _grid.Query(center, radius + (ActiveBoss != null ? BossDefinition.Enemy.Radius : 0f), results);
     }
 
     public int FindNearestEnemy(Vector2 origin, float maxRange)
@@ -152,6 +164,8 @@ public sealed class EnemySystem
         }
 
         EnemyEntity enemy = Enemies[index];
+        if (enemy.Kind == EnemyKind.SiegeBeast) return;
+
         enemy.IsLaunched = true;
         enemy.KnockbackStaggerTimer = 0f;
         enemy.Velocity = launchVelocity;
@@ -181,6 +195,8 @@ public sealed class EnemySystem
         }
 
         EnemyEntity enemy = Enemies[index];
+        if (enemy.Kind == EnemyKind.SiegeBeast) return;
+
         if (enemy.IsChargingActive)
         {
             // 冲锋者进入高速直线冲锋时具备霸体，仅触发受击闪白，不被击退打断路线。
@@ -268,7 +284,8 @@ public sealed class EnemySystem
 
     private void SpawnWaveEnemies(ConvoyController convoy, ArenaBounds arena, float deltaTime)
     {
-        int spawnCount = Spawner.StepAndComputeSpawnCount(ActiveCount, deltaTime);
+        bool bossAlive = ActiveBoss != null;
+        int spawnCount = Spawner.StepAndComputeSpawnCount(ActiveCount - (bossAlive ? 1 : 0), deltaTime, bossAlive);
         int waveNumber = Spawner.CurrentWave.WaveNumber;
 
         for (int s = 0; s < spawnCount; s++)
@@ -298,6 +315,8 @@ public sealed class EnemySystem
         {
             return;
         }
+
+        if (enemy.Kind == EnemyKind.SiegeBeast) return;
 
         if (enemy.Kind == EnemyKind.Boomer && enemy.IsPrimed)
         {
@@ -770,14 +789,15 @@ public sealed class EnemySystem
         return arena.ClampPoint(target.Position + leadOffset, 18f);
     }
 
-    private bool SpawnEnemy(EnemyKind kind, Vector2 position)
+    public bool SpawnEnemy(EnemyKind kind, Vector2 position, bool required = false)
     {
         EnemySpec spec = EnemyCatalog.Get(kind);
-        for (int i = 0; i < PoolSize; i++)
+        for (int i = 0; i < BossIndex; i++)
         {
             if (!Enemies[i].Active)
             {
                 Enemies[i].Reset(spec, position);
+                Enemies[i].RequiredForWave = required;
                 return true;
             }
         }
@@ -801,6 +821,7 @@ public sealed class EnemySystem
         enemy.ChargeHitWall = false;
         TotalKills++;
         WaveKills++;
+        if (enemy.RequiredForWave) Spawner.CompleteObjective();
         OnEnemyKilled?.Invoke(enemy, killDir);
     }
 

@@ -124,7 +124,18 @@ public partial class HudOverlay : CanvasLayer
 
         _waveBar.MaxValue = Mathf.Max(0.1f, wave.WaveDuration);
         _waveBar.Value = remaining;
-        _statsLbl.Text = $"敌方 {enemies.ActiveCount}/{wave.MaxPopulation}  ·  {wave.SpawnRate:0.0}/s  ·  击杀 {enemies.WaveKills}";
+        if (wave.TimedSpawns != null)
+        {
+            bool bossAlive = enemies.ActiveBoss != null;
+            float spawnRate = enemies.Spawner.GetSpawnRate(bossAlive);
+            _statsLbl.Text = enemies.Spawner.IsWaveFinished && !enemies.Spawner.CanClearWave
+                ? (bossAlive ? "倒计时结束 · 击杀首领以通关" : "首领已击杀 · 战斗结算中")
+                : $"敌方 {enemies.ActiveCount - (bossAlive ? 1 : 0)}/{wave.MaxPopulation}  ·  {spawnRate:0.0}/s  ·  击杀 {enemies.WaveKills}";
+        }
+        else
+        {
+            _statsLbl.Text = $"敌方 {enemies.ActiveCount}/{wave.MaxPopulation}  ·  {wave.SpawnRate:0.0}/s  ·  击杀 {enemies.WaveKills}";
+        }
     }
 
     private void BuildVitalAndScrapCluster()

@@ -24,6 +24,7 @@ public sealed class EnemyEntity
     public bool IsLaunched;
     public bool IsWalking;
     public bool IsPrimed;
+    public bool RequiredForWave;
 
     // 浮空击飞途中仅允许尚有余血的敌人继续受击，已被撞死的敌人等落地时结算死亡。
     public bool CanBeHit => Active && (!IsLaunched || Hp > 0f);
@@ -95,6 +96,7 @@ public sealed class EnemyEntity
         IsLaunched = false;
         IsWalking = false;
         IsPrimed = false;
+        RequiredForWave = false;
 
         JumpZ = 0f;
         VelZ = 0f;

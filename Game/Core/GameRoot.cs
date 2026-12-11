@@ -39,7 +39,7 @@ public partial class GameRoot : Node2D
     private bool _isPaused;
     private bool _manualAttackQueued;
     private float _hitstopTimer;
-    private float _elapsed;
+    private float _worldElapsed;
 
     public override void _Ready()
     {
@@ -53,10 +53,21 @@ public partial class GameRoot : Node2D
         CreateSceneChildren();
         WireAllEvents();
         EnterTitleState();
+#if DEBUG
+        foreach (string arg in OS.GetCmdlineUserArgs())
+            if (arg == "--boss-debug")
+            {
+                _showBossDebug = true;
+                StartNewRun(3);
+            }
+#endif
     }
 
     public override void _UnhandledInput(InputEvent @event)
     {
+#if DEBUG
+        if (@event is InputEventKey { Pressed: true, Echo: false } key && HandleBossDebugKey(key.Keycode)) return;
+#endif
         if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.Escape } && _phase == GamePhase.Combat)
         {
             SetPaused(!_isPaused);
@@ -65,7 +76,7 @@ public partial class GameRoot : Node2D
 
         if (@event is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true }
             && _phase == GamePhase.Combat
-            && !_isPaused)
+            && !_isPaused && !BossIntroPlaying)
         {
             _manualAttackQueued = true;
         }
@@ -74,11 +85,14 @@ public partial class GameRoot : Node2D
     public override void _Process(double delta)
     {
         float deltaTime = Mathf.Min((float)delta, 0.05f);
-        _elapsed += deltaTime;
 
         if (_phase == GamePhase.Combat && !_isPaused)
         {
-            if (_hitstopTimer > 0f)
+            if (BossIntroPlaying)
+            {
+                StepBossIntro(deltaTime);
+            }
+            else if (_hitstopTimer > 0f)
             {
                 _hitstopTimer = Mathf.Max(0f, _hitstopTimer - deltaTime);
                 _camera.StepFreezeShake(deltaTime);
@@ -89,13 +103,16 @@ public partial class GameRoot : Node2D
             }
         }
 
+        if (!BossIntroPlaying) _worldElapsed += deltaTime;
+        UpdateBossPresentation(deltaTime);
+
         _hazards.RenderFrame(
             _combat.AcidPools,
             _combat.Projectiles,
             _enemies.Enemies,
             _camera.GlobalPosition,
             _camera.CurrentZoomScalar,
-            _elapsed);
+            _worldElapsed);
 
         _worldRenderer.RenderFrame(
             _convoy.Units,
@@ -103,10 +120,11 @@ public partial class GameRoot : Node2D
             _combat.Scraps,
             _camera.GlobalPosition,
             _camera.CurrentZoomScalar,
-            _elapsed,
-            _convoy.IsNitroActive);
+            _worldElapsed,
+            _convoy.IsNitroActive,
+            _boss);
 
-        bool isActiveCombat = _phase == GamePhase.Combat && !_isPaused;
+        bool isActiveCombat = _phase == GamePhase.Combat && !_isPaused && !BossIntroPlaying;
         float speedRatio = _convoy.LeadActualSpeed / GameConfig.BaseCruiseSpeed;
         _sfx.UpdateTractorEngine(
             isRunning: isActiveCombat && _convoy.IsMainTractorAlive,
@@ -134,7 +152,8 @@ public partial class GameRoot : Node2D
             hasManualEnergy: hasManualEnergy,
             manualCooldownRatio: _combat.ManualAttackCooldownRatio,
             manualSplashRadius: manualSplashRadius,
-            elapsedTime: _elapsed);
+            elapsedTime: _worldElapsed,
+            boss: BossIntroPlaying ? null : _boss);
     }
 
     private void CreateSceneChildren()
@@ -152,7 +171,7 @@ public partial class GameRoot : Node2D
         _worldRenderer.Initialize(_assets);
 
         _overlayRenderer = AddChildNode<CombatOverlayRenderer>("CombatOverlayRenderer");
-        _overlayRenderer.Initialize(_ui.PixelFont);
+        _overlayRenderer.Initialize(_ui.PixelFont, _assets);
 
         _camera = AddChildNode<CameraRig>("CameraRig");
         _camera.Enabled = true;
@@ -163,6 +182,11 @@ public partial class GameRoot : Node2D
 
         _hud = AddChildNode<HudOverlay>("HudOverlay");
         _hud.Initialize(_ui);
+        var bossLayer = new CanvasLayer { Name = "BossHudLayer", Layer = 11 };
+        AddChild(bossLayer);
+        _bossHud = new BossHud();
+        bossLayer.AddChild(_bossHud);
+        _bossHud.Initialize(_ui);
 
         _shopUi = AddChildNode<ShopOverlay>("ShopOverlay");
         _shopUi.Initialize(_ui, _assets);
@@ -188,7 +212,12 @@ public partial class GameRoot : Node2D
     private void WireCombatAndWorldEvents()
     {
         _enemies.OnEnemyKilled += (enemy, killDir) =>
-            _combat.HandleEnemyKilled(enemy, killDir, _convoy, _decals);
+        {
+            if (_boss?.Entity == enemy)
+                _boss.Die(_combat);
+            else
+                _combat.HandleEnemyKilled(enemy, killDir, _convoy, _decals);
+        };
 
         _enemies.OnBoomerPrimed += (position, _) =>
             _combat.HandleBoomerPrimed(position, _decals);
@@ -238,8 +267,8 @@ public partial class GameRoot : Node2D
 
     private void WireModalEvents()
     {
-        _modals.OnStartRunClicked += StartNewRun;
-        _modals.OnRestartRunClicked += StartNewRun;
+        _modals.OnStartRunClicked += () => StartNewRun();
+        _modals.OnRestartRunClicked += () => StartNewRun();
         _modals.OnResumeClicked += HandleResumeClicked;
         _modals.OnToggleMuteClicked += HandleToggleMuteClicked;
         _modals.OnToggleShakeClicked += HandleToggleShakeClicked;
@@ -265,6 +294,8 @@ public partial class GameRoot : Node2D
 
     private void StepCombatSimulation(float deltaTime)
     {
+        if (HandleTimedSpawns()) return;
+
         Vector2 moveInput = ReadMoveInput();
         bool isNitroHeld = Input.IsKeyPressed(Key.Space) || Input.IsKeyPressed(Key.Shift);
         bool manualFireJustPressed = _manualAttackQueued;
@@ -274,7 +305,12 @@ public partial class GameRoot : Node2D
 
         _convoy.Update(moveInput, isNitroHeld, _arena, _decals, deltaTime);
         _enemies.Update(_convoy, _arena, _decals, deltaTime);
-        _combat.Update(_convoy, _enemies, _arena, _decals, aimWorldPos, manualFireRequested, manualFireJustPressed, deltaTime);
+        _combat.Update(_convoy, _enemies, _arena, _decals, aimWorldPos, manualFireRequested, manualFireJustPressed, deltaTime, _boss);
+        if (_bossRequired && _boss?.DeathFinished == true)
+        {
+            _bossRequired = false;
+            _enemies.Spawner.CompleteObjective();
+        }
         _decals.Step(deltaTime);
 
         _camera.UpdateCamera(
@@ -293,7 +329,7 @@ public partial class GameRoot : Node2D
         {
             EnterGameOver();
         }
-        else if (_enemies.Spawner.IsWaveFinished)
+        else if (_enemies.Spawner.CanClearWave)
         {
             EnterShopAfterWave();
         }
@@ -301,6 +337,7 @@ public partial class GameRoot : Node2D
 
     private void EnterTitleState()
     {
+        ResetBossEncounter();
         _phase = GamePhase.Title;
         _isPaused = false;
         _manualAttackQueued = false;
@@ -319,7 +356,7 @@ public partial class GameRoot : Node2D
         _modals.ShowTitle();
     }
 
-    private void StartNewRun()
+    private void StartNewRun(int wave = 1)
     {
         _sfx.PlayLaunchIgnition();
         _isPaused = false;
@@ -331,11 +368,12 @@ public partial class GameRoot : Node2D
         _modals.HideAll();
         _shopUi.Close();
 
-        BeginWave(1);
+        BeginWave(wave);
     }
 
     private void BeginWave(int waveNumber)
     {
+        ResetBossEncounter();
         _currentWave = waveNumber;
         _phase = GamePhase.Combat;
         _isPaused = false;
@@ -357,6 +395,7 @@ public partial class GameRoot : Node2D
 
     private void EnterShopAfterWave()
     {
+        ResetBossEncounter();
         _phase = GamePhase.Shop;
         _isPaused = false;
 
@@ -379,6 +418,7 @@ public partial class GameRoot : Node2D
 
     private void EnterGameOver()
     {
+        ResetBossEncounter();
         _phase = GamePhase.GameOver;
         _isPaused = false;
         _hud.SetHudVisible(false);

@@ -44,6 +44,7 @@ public partial class SoundSystem : Node2D
     private AudioStreamWav? _errorBuzzClip;
     private AudioStreamWav? _launchIgnitionClip;
     private AudioStreamWav? _waveClearClip;
+    private AudioStreamWav? _bossSirenClip;
     private AudioStream? _manualCannonClip;
     private AudioStreamWav? _artilleryExplosionClip;
     private AudioStreamWav? _artilleryHitCrunchClip;
@@ -647,6 +648,7 @@ public partial class SoundSystem : Node2D
         _engineRpm = 0.74f;
         PlayUiClip(_launchIgnitionClip, -7.5f, 1.0f);
     }
+    public void PlayBossSiren() => PlayUiClip(_bossSirenClip, -8f, 1f);
     public void PlayWaveClear() => PlayUiClip(_waveClearClip, -4f, 1.0f);
 
     private static AudioStream PickRandomClip(List<AudioStream> pool)
@@ -1074,6 +1076,7 @@ public partial class SoundSystem : Node2D
         _errorBuzzClip = BuildErrorBuzzClip();
         _launchIgnitionClip = BuildLaunchIgnitionClip();
         _waveClearClip = BuildWaveClearClip();
+        _bossSirenClip = BuildBossSirenClip();
         _artilleryExplosionClip = BuildArtilleryExplosionClip();
         _artilleryHitCrunchClip = BuildArtilleryHitCrunchClip();
         _chargerWindupClip = BuildChargerWindupClip();
@@ -1272,6 +1275,19 @@ public partial class SoundSystem : Node2D
 
         NormalizeSamples(samples, targetPeak: 0.82f, removeDc: true, applyTailFade: true, sampleRate: sr);
         return samples;
+    }
+
+    private static AudioStreamWav BuildBossSirenClip()
+    {
+        double phase = 0.0;
+        return SynthesizePcmClip(1.45f, (_, t) =>
+        {
+            float rise = 0.5f - Mathf.Cos(t * 5.8f) * 0.5f;
+            phase += Math.Tau * (122f + 116f * rise) / SynthSampleRate;
+            float envelope = Mathf.Clamp(t / 0.1f, 0f, 1f) * Mathf.Clamp((1.45f - t) / 0.36f, 0f, 1f);
+            return envelope * (0.45f * (float)Math.Sin(phase) + 0.16f * (float)Math.Sin(phase * 2.0)
+                + 0.06f * (float)Math.Sin(phase * 3.0));
+        });
     }
 
     private static AudioStreamWav BuildWaveClearClip()

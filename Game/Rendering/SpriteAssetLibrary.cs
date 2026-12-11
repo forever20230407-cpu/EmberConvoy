@@ -4,6 +4,8 @@ using System.IO;
 using System.Text.Json;
 using Godot;
 using ConvoyArena.Data;
+using ConvoyArena.Combat;
+using ConvoyArena.Enemies.Boss;
 
 namespace ConvoyArena.Rendering;
 
@@ -14,6 +16,8 @@ public sealed class SpriteAssetLibrary
 {
     public Dictionary<string, PrerenderSpriteAsset> Vehicles { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<EnemyKind, PrerenderSpriteAsset> Enemies { get; } = new();
+    public Dictionary<ProjectileKind, Texture2D> BossProjectiles { get; } = new();
+    public Texture2D? BossFragment { get; private set; }
     public PrerenderSpriteAsset? ScrapPile { get; private set; }
     public Texture2D? ArenaFloorTile { get; private set; }
     public Texture2D? OuterSandTile { get; private set; }
@@ -25,7 +29,8 @@ public sealed class SpriteAssetLibrary
         ["zombie_brute"] = EnemyKind.Brute,
         ["zombie_boomer"] = EnemyKind.Boomer,
         ["zombie_spitter"] = EnemyKind.Spitter,
-        ["zombie_charger"] = EnemyKind.Charger
+        ["zombie_charger"] = EnemyKind.Charger,
+        [BossDefinition.AssetKey] = EnemyKind.SiegeBeast
     };
 
     /// <summary>
@@ -36,6 +41,12 @@ public sealed class SpriteAssetLibrary
         Vehicles.Clear();
         Enemies.Clear();
         ScrapPile = null;
+        BossProjectiles.Clear();
+        LoadBossProjectile(ProjectileKind.SiegeBio, "bio_round");
+        LoadBossProjectile(ProjectileKind.SiegeHeavy, "heavy_round");
+        LoadBossProjectile(ProjectileKind.SiegeSpore, "spore");
+        LoadBossProjectile(ProjectileKind.SiegeMine, "mine");
+        BossFragment = LoadBossTexture("fragment");
 
         ArenaFloorTile = LoadTexture("res://Assets/Sprites/Ground/arena_tile.png");
         OuterSandTile = LoadTexture("res://Assets/Sprites/Ground/outer_sand_tile.png");
@@ -78,6 +89,14 @@ public sealed class SpriteAssetLibrary
         {
             ScrapPile = ParseSpriteAsset(scrapNode);
         }
+    }
+
+    private static Texture2D? LoadBossTexture(string suffix) =>
+        LoadTexture($"res://Assets/Sprites/Prerendered/{BossDefinition.AssetKey}_{suffix}.png");
+
+    private void LoadBossProjectile(ProjectileKind kind, string suffix)
+    {
+        if (LoadBossTexture(suffix) is { } texture) BossProjectiles[kind] = texture;
     }
 
     /// <summary>

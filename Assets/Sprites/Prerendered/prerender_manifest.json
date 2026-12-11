@@ -841,6 +841,31 @@
         "ortho_scale": 3.72
       },
       "walk_cycle_distance": 32.0
+    },
+    "corrupted_siege_beast": {
+      "enabled": true,
+      "display_name": "腐化重炮兽",
+      "pixel_art": true,
+      "directions": 16,
+      "anim_frames": 1,
+      "cols": 8,
+      "rows": 2,
+      "camera_tilt_deg": 38.0,
+      "world_scale": 0.528,
+      "collision_radius": 23.0,
+      "chassis": {
+        "texture": "corrupted_siege_beast_body_16dir.png",
+        "frame_w": 116,
+        "frame_h": 116,
+        "ortho_scale": 9.0
+      },
+      "turret": {
+        "texture": "corrupted_siege_beast_cannon_16dir.png",
+        "frame_w": 116,
+        "frame_h": 116,
+        "pivot_x": -0.35,
+        "pivot_z": 2.0
+      }
     }
   },
   "scrap_pile": {
