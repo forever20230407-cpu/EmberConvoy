@@ -23,22 +23,52 @@ public sealed class BossController
     public Vector2 LockedPoint { get; private set; }
     public IReadOnlyList<Vector2> MinePoints => _minePoints;
     public float WallGap { get; private set; }
+    public Vector2 WallCenter { get; private set; }
     public bool DeathFinished => State == SiegeState.Dead && Remaining <= 0f;
-    public float DeathProgress => State == SiegeState.Dead ? 1f - Remaining / DeathDuration : 0f;
+    public bool IsDeathActive => State == SiegeState.Dead && Remaining > 0f;
+    public float DeathElapsed => State == SiegeState.Dead ? Mathf.Clamp(DeathDuration - Remaining, 0f, DeathDuration) : 0f;
+    public float DeathProgress => State == SiegeState.Dead ? Mathf.Clamp(DeathElapsed / DeathDuration, 0f, 1f) : 0f;
+    public float DeathFlashPulse { get; private set; }
+    public bool IsBodyVisible => State != SiegeState.Dead || DeathElapsed < Death.BodyVanishEnd;
+    public float DeathBodyAlpha => State != SiegeState.Dead
+        ? 1f
+        : 1f - Mathf.SmoothStep(Death.BodyVanishStart, Death.BodyVanishEnd, DeathElapsed);
     public Vector2 Muzzle => Entity.Position + Vector2.FromAngle(Aim) * MuzzleDistance;
+    public Vector2 VisualMuzzle
+    {
+        get
+        {
+            if (_sprite is not { HasTurret: true } sprite)
+                return Entity.Position + Vector2.FromAngle(Aim) * VisualMuzzleDistance - Vector2.Down * MuzzleHeight;
 
+            float bodyAngle = sprite.DirIndexToAngle(sprite.AngleToDirIndex(Entity.Angle));
+            float turretAngle = sprite.DirIndexToAngle(sprite.AngleToDirIndex(Aim));
+            // 炮管口位于独立图集的局部 X = 2.83（见 bake_siege_beast.py）。
+            return Entity.Position + sprite.ComputeTurretOffset(bodyAngle, turretAngle, 0f, BodyScale)
+                + sprite.ComputeSocketOffset(2.83f, 0f, 0f, turretAngle, turretAngle, 0f, BodyScale);
+        }
+    }
+
+    private readonly PrerenderSpriteAsset? _sprite;
     private readonly List<Vector2> _minePoints = new(Mine.Limit);
     private SiegeSkill? _lastSkill;
     private int _usedSkills;
     private int _emitted;
     private int _deathBeat;
+    private int _debrisImpactIndex;
     private int _sweepSign = 1;
     private float _elapsed;
     private float _lockedAngle;
+    private float _deathVentTimer;
+    private float _craterEmberTimer;
+    private bool _giantBlastTriggered;
+    private bool _aftershockTriggered;
+    private bool _debrisBurstTriggered;
 
-    public BossController(EnemyEntity entity)
+    public BossController(EnemyEntity entity, PrerenderSpriteAsset? sprite)
     {
         Entity = entity;
+        _sprite = sprite;
         Aim = entity.Angle;
     }
 
@@ -53,7 +83,7 @@ public sealed class BossController
 
     public static Vector2 FindSpawn(ConvoyController convoy, ArenaBounds arena)
     {
-        float edge = arena.HalfSize - 110f;
+        float edge = Mathf.Max(0f, arena.HalfSize - Mathf.Max(110f, ArenaMargin));
         Vector2 best = Vector2.Zero;
         float bestScore = float.NegativeInfinity;
         for (int i = 0; i < 13; i++)
@@ -115,8 +145,12 @@ public sealed class BossController
         }
         if (skill == SiegeSkill.BulletWall)
         {
-            Vector2 across = Vector2.FromAngle(Aim).Orthogonal();
-            Vector2 gapCenter = WallCenter + Vector2.FromAngle(Aim) * 150f;
+            Vector2 forward = Vector2.FromAngle(Aim);
+            Vector2 across = forward.Orthogonal();
+            // 保留炮口到弹幕墙的间距，靠墙时缩短弹幕墙的前移距离。
+            float wallDistance = MuzzleDistance + (Wall.ForwardOffset - BaseMuzzleDistance);
+            WallCenter = arena.RaycastSegmentToBounds(Entity.Position, forward, wallDistance, Wall.Radius);
+            Vector2 gapCenter = WallCenter + forward * 150f;
             WallGap = arena.IsOutside(gapCenter + across * Wall.GapOffset, Wall.GapHalfWidth)
                 ? -Wall.GapOffset : Wall.GapOffset;
         }
@@ -124,9 +158,9 @@ public sealed class BossController
         State = SiegeState.Telegraph;
         Remaining = Windup(skill);
         Entity.Velocity = Vector2.Zero;
+        Entity.IsWalking = false;
     }
 
-    public Vector2 WallCenter => Entity.Position + Vector2.FromAngle(Aim) * Wall.ForwardOffset;
     public static float WallOffset(int slot) => slot * Wall.Step;
     public bool WallHasProjectile(int slot) => Mathf.Abs(WallOffset(slot) - WallGap) >= Wall.GapHalfWidth;
 
@@ -140,15 +174,11 @@ public sealed class BossController
 
     public void Tick(ConvoyController convoy, ArenaBounds arena, CombatSystem combat, GroundDecalLayer decals, float dt)
     {
-        Remaining = Mathf.Max(0f, Remaining - dt);
         if (State == SiegeState.Dead)
         {
-            while (_deathBeat < DeathBeats.Length && DeathDuration - Remaining >= DeathBeats[_deathBeat])
-            {
-                combat.PlayBossDeathBeat(Entity, _deathBeat++, decals);
-            }
             return;
         }
+        Remaining = Mathf.Max(0f, Remaining - dt);
         if (!convoy.IsMainTractorAlive) return;
 
         switch (State)
@@ -212,7 +242,7 @@ public sealed class BossController
         Entity.Velocity = toLead.LengthSquared() > ApproachDistance * ApproachDistance
             ? toLead.Normalized() * Entity.MoveSpeed * (Entity.SlowTimer > 0f ? 0.72f : 1f)
             : Vector2.Zero;
-        Vector2 next = arena.ClampPoint(Entity.Position + Entity.Velocity * dt, Entity.Radius);
+        Vector2 next = arena.ClampPoint(Entity.Position + Entity.Velocity * dt, Mathf.Max(Entity.Radius, ArenaMargin));
         float distance = next.DistanceTo(Entity.Position);
         Entity.IsWalking = distance > 0.01f;
         Entity.WalkDistance += distance;
@@ -244,11 +274,11 @@ public sealed class BossController
                     combat.FireBossRound(ProjectileKind.SiegeBio, origin, direction * Wall.Speed,
                         Wall.Damage, Wall.Radius, Wall.Life, BioColor);
                 }
-                combat.PlayBossCannon(Muzzle, direction);
+                combat.PlayBossCannon(Muzzle, VisualMuzzle, direction);
                 break;
             case SiegeSkill.PredictiveBombardment:
-                combat.FireBossLob(Muzzle, LockedPoint, Bomb.Flight, Bomb.Radius, Bomb.Damage);
-                combat.PlayBossCannon(Muzzle, Vector2.FromAngle(Aim));
+                combat.FireBossLob(Muzzle, VisualMuzzle, LockedPoint, Bomb.Flight, Bomb.Radius, Bomb.Damage);
+                combat.PlayBossCannon(Muzzle, VisualMuzzle, Vector2.FromAngle(Aim));
                 break;
             case SiegeSkill.TailHunter:
                 while (_emitted < Tail.Shots && _elapsed >= _emitted * Tail.Interval)
@@ -256,8 +286,8 @@ public sealed class BossController
                     float spread = _emitted == 0 ? 0f : _emitted == 1 ? -Tail.Spread : Tail.Spread;
                     Vector2 forward = Vector2.FromAngle(_lockedAngle + spread);
                     combat.FireBossRound(ProjectileKind.SiegeHeavy, Muzzle, forward * Tail.Speed,
-                        Tail.Damage, Tail.Radius, Tail.Life, HeavyColor);
-                    combat.PlayBossCannon(Muzzle, forward);
+                        Tail.Damage, Tail.Radius, Tail.Life, HeavyColor, VisualMuzzle - Muzzle);
+                    combat.PlayBossCannon(Muzzle, VisualMuzzle, forward);
                     _emitted++;
                 }
                 shotsRemaining = Tail.Shots - _emitted;
@@ -270,8 +300,8 @@ public sealed class BossController
                     float tailLag = convoy.LeadPosition.DistanceTo(FindTail(convoy)?.Position ?? convoy.LeadPosition) /
                         Mathf.Max(75f, convoy.LeadActualSpeed);
                     float fuse = Mathf.Clamp(tailLag * Mine.TailTimeScale, Mine.MinFuse, Mine.Fuse);
-                    combat.FireBossLob(Muzzle, point, Mine.Flight, Mine.Radius, Mine.Damage, fuse);
-                    if (_emitted == 0) combat.PlayBossCannon(Muzzle, Vector2.FromAngle(Aim));
+                    combat.FireBossLob(Muzzle, VisualMuzzle, point, Mine.Flight, Mine.Radius, Mine.Damage, fuse);
+                    if (_emitted == 0) combat.PlayBossCannon(Muzzle, VisualMuzzle, Vector2.FromAngle(Aim));
                     _emitted++;
                 }
                 shotsRemaining = _minePoints.Count - _emitted;
@@ -285,11 +315,195 @@ public sealed class BossController
     private void FireSweep(CombatSystem combat)
     {
         Vector2 forward = Vector2.FromAngle(Aim);
-        combat.FireBossRound(ProjectileKind.SiegeBio, Muzzle, forward * Sweep.Speed,
-            Sweep.Damage, Sweep.Radius, Sweep.Life, BioColor);
-        combat.FireBossRound(ProjectileKind.SiegeBio, Muzzle, forward.Rotated(Sweep.SecondRoundSpread) * (Sweep.Speed * Sweep.SecondRoundSpeedScale),
-            Sweep.Damage, Sweep.Radius, Sweep.Life, BioColor);
-        if (_emitted % 4 == 0) combat.PlayBossCannon(Muzzle, forward);
+        Vector2 muzzle = Muzzle;
+        Vector2 visualMuzzle = VisualMuzzle;
+        Vector2 visualOffset = visualMuzzle - muzzle;
+        combat.FireBossRound(ProjectileKind.SiegeBio, muzzle, forward * Sweep.Speed,
+            Sweep.Damage, Sweep.Radius, Sweep.Life, BioColor, visualOffset);
+        combat.FireBossRound(ProjectileKind.SiegeBio, muzzle, forward.Rotated(Sweep.SecondRoundSpread) * (Sweep.Speed * Sweep.SecondRoundSpeedScale),
+            Sweep.Damage, Sweep.Radius, Sweep.Life, BioColor, visualOffset);
+        if (_emitted % 4 == 0) combat.PlayBossCannon(muzzle, visualMuzzle, forward);
+    }
+
+    /// <summary>
+    /// 按真实未缩放时间推进第 3 关首领 4 秒分段死亡演出。
+    /// </summary>
+    public void TickDeath(CombatSystem combat, EnemySystem enemies, GroundDecalLayer decals, float realDt)
+    {
+        if (State != SiegeState.Dead || Remaining <= 0f) return;
+
+        Remaining = Mathf.Max(0f, Remaining - realDt);
+        float t = DeathElapsed;
+        DeathFlashPulse = Mathf.Max(0f, DeathFlashPulse - realDt * 4.5f);
+
+        // 0.45 ~ 0.80s：慢动作聚焦尾声，机体开始出现早期漏气冒烟与零星电火花
+        if (t >= 0.45f && t < Death.FocusEnd)
+        {
+            _deathVentTimer -= realDt;
+            if (_deathVentTimer <= 0f)
+            {
+                _deathVentTimer = 0.13f;
+                combat.EmitBossDeathMalfunctionVent(Entity, heat: 0.18f);
+            }
+        }
+
+        // 0.80 ~ 2.20s：机体连续爆炸、浓烟滚滚、失控喷射火花
+        if (t >= Death.FocusEnd && t < Death.ChainEnd)
+        {
+            float heat = Mathf.Clamp((t - Death.FocusEnd) / (Death.ChainEnd - Death.FocusEnd), 0f, 1f);
+            _deathVentTimer -= realDt;
+            if (_deathVentTimer <= 0f)
+            {
+                _deathVentTimer = Mathf.Lerp(0.072f, 0.036f, heat);
+                combat.EmitBossDeathMalfunctionVent(Entity, heat);
+            }
+
+            while (_deathBeat < Death.ChainBeats.Length && t >= Death.ChainBeats[_deathBeat])
+            {
+                int beat = _deathBeat++;
+                float intensity = (float)beat / Mathf.Max(1, Death.ChainBeats.Length - 1);
+                DeathFlashPulse = Mathf.Lerp(0.55f, 0.88f, intensity);
+                Aim += (beat % 2 == 0 ? 1f : -1f) * (0.22f + intensity * 0.28f);
+                combat.PlayBossDeathChainBeat(Entity, beat, Death.ChainBeats.Length, decals);
+            }
+        }
+
+        // 2.20s：巨型爆炸、冲击波、强烈震屏
+        if (!_giantBlastTriggered && t >= Death.ChainEnd)
+        {
+            _giantBlastTriggered = true;
+            DeathFlashPulse = 1f;
+            combat.PlayBossDeathGiantExplosion(Entity, enemies, decals);
+        }
+
+        // 2.34s：二次余波冲击环与余震，撑满 2.20 ~ 2.50s 释放感
+        if (!_aftershockTriggered && t >= Death.AftershockAt)
+        {
+            _aftershockTriggered = true;
+            combat.PlayBossDeathAftershock(Entity);
+        }
+
+        // 2.50s：大量碎片二次喷散、废铁迸射
+        if (!_debrisBurstTriggered && t >= Death.GiantBlastEnd)
+        {
+            _debrisBurstTriggered = true;
+            combat.PlayBossDeathDebrisScatter(Entity, decals);
+        }
+
+        // 2.52 ~ 2.92s：重型残骸陆续砸落地面，留下外围焦痕与烟尘
+        while (_debrisImpactIndex < Death.DebrisImpactBeats.Length && t >= Death.DebrisImpactBeats[_debrisImpactIndex])
+        {
+            combat.PlayBossDeathDebrisGroundImpact(Entity, _debrisImpactIndex++, decals);
+        }
+
+        // 2.50 ~ 3.85s：巨型焦坑持续升腾余烟与漂浮火星
+        if (t >= Death.GiantBlastEnd && t < 3.85f)
+        {
+            _craterEmberTimer -= realDt;
+            if (_craterEmberTimer <= 0f)
+            {
+                _craterEmberTimer = Death.EmberIntervalSec;
+                combat.EmitBossCraterAftermath(Entity.Position);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 计算首领死亡各阶段的全身闪白遮罩强度与色调。
+    /// </summary>
+    public float ComputeDeathFlashOverlay(out Color flashColor)
+    {
+        if (State != SiegeState.Dead)
+        {
+            flashColor = Colors.White;
+            return 0f;
+        }
+
+        float t = DeathElapsed;
+        if (t < Death.HitstopEnd)
+        {
+            flashColor = Colors.White;
+            return 1f;
+        }
+
+        if (t < 0.36f)
+        {
+            flashColor = Colors.White;
+            return 1f - Mathf.SmoothStep(Death.HitstopEnd, 0.36f, t);
+        }
+
+        if (t >= Death.ChainEnd)
+        {
+            flashColor = Colors.White;
+            return DeathBodyAlpha;
+        }
+
+        float meltdownHeat = Mathf.SmoothStep(1.62f, Death.ChainEnd, t);
+        float pulse = DeathFlashPulse;
+        float alpha = Mathf.Clamp(Mathf.Max(pulse * 0.78f, meltdownHeat * 0.94f), 0f, 1f);
+        flashColor = new Color(1f, 0.84f, 0.56f).Lerp(Colors.White, Mathf.Max(meltdownHeat, pulse * 0.65f));
+        return alpha;
+    }
+
+    /// <summary>
+    /// 计算首领临爆失控期间逐渐加剧的机体高频颤抖偏移。
+    /// </summary>
+    public Vector2 ComputeDeathTremorOffset()
+    {
+        if (State != SiegeState.Dead || !IsBodyVisible) return Vector2.Zero;
+
+        float t = DeathElapsed;
+        if (t < Death.HitstopEnd)
+        {
+            // 顿帧瞬间轻微受击震颤
+            return new Vector2(Mathf.Sin(t * 210f) * 1.6f, Mathf.Cos(t * 175f) * 1.1f);
+        }
+
+        float amp;
+        float freq;
+        if (t < Death.FocusEnd)
+        {
+            float u = (t - Death.HitstopEnd) / (Death.FocusEnd - Death.HitstopEnd);
+            amp = Mathf.Lerp(0.7f, 2.2f, u);
+            freq = 44f;
+        }
+        else if (t < Death.ChainEnd)
+        {
+            float u = (t - Death.FocusEnd) / (Death.ChainEnd - Death.FocusEnd);
+            amp = Mathf.Lerp(2.2f, 8.2f, u * u) + DeathFlashPulse * 3.0f;
+            freq = Mathf.Lerp(56f, 118f, u);
+        }
+        else
+        {
+            amp = 10f;
+            freq = 128f;
+        }
+
+        return new Vector2(
+            Mathf.Sin(t * freq) * amp,
+            Mathf.Cos(t * freq * 0.83f + 1.1f) * amp * 0.72f);
+    }
+
+    /// <summary>
+    /// 计算首领死亡演出中的机体瞬时缩放系数（致命一击微弹 -> 临界膨胀 -> 爆裂崩解）。
+    /// </summary>
+    public float ComputeDeathScaleMultiplier()
+    {
+        if (State != SiegeState.Dead) return 1f;
+
+        float t = DeathElapsed;
+        if (t < Death.HitstopEnd)
+            return 1.045f;
+        if (t < 0.35f)
+            return Mathf.Lerp(1.045f, 1.0f, Mathf.SmoothStep(Death.HitstopEnd, 0.35f, t));
+        if (t < Death.ChainEnd)
+        {
+            float heat = Mathf.Clamp((t - Death.FocusEnd) / (Death.ChainEnd - Death.FocusEnd), 0f, 1f);
+            return 1f + heat * heat * 0.11f + DeathFlashPulse * 0.035f;
+        }
+
+        float burst = Mathf.SmoothStep(Death.ChainEnd, Death.BodyVanishEnd, t);
+        return Mathf.Lerp(1.12f, 1.32f, burst);
     }
 
     public void Die(CombatSystem combat)
@@ -297,8 +511,17 @@ public sealed class BossController
         Skill = null;
         State = SiegeState.Dead;
         Remaining = DeathDuration;
+        DeathFlashPulse = 1f;
+        _deathBeat = 0;
+        _debrisImpactIndex = 0;
+        _deathVentTimer = 0f;
+        _craterEmberTimer = 0f;
+        _giantBlastTriggered = false;
+        _aftershockTriggered = false;
+        _debrisBurstTriggered = false;
         Entity.Hp = 0f;
         Entity.Velocity = Vector2.Zero;
+        Entity.IsWalking = false;
         combat.ClearBossHazards();
     }
 

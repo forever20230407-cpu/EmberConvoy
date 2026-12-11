@@ -19,6 +19,8 @@ public partial class CameraRig : Camera2D
     public bool ShakeEnabled { get; set; } = true;
 
     public float CurrentZoomScalar => Zoom.X;
+    public Vector2 BasePosition => _basePosition;
+    public float BaseZoom => _baseZoom;
 
     /// <summary>
     /// 注入屏幕震动创伤值，多次触发会按叠加衰减规则增强震感。
@@ -32,7 +34,20 @@ public partial class CameraRig : Camera2D
 
         float clamped = Mathf.Clamp(amount, 0f, 1f);
         float combined = Mathf.Max(_trauma, clamped) + Mathf.Min(_trauma, clamped) * 0.25f;
-        _trauma = Mathf.Clamp(combined, 0f, 1f);
+        _trauma = Mathf.Max(_trauma, Mathf.Clamp(combined, 0f, 1f));
+    }
+
+    /// <summary>
+    /// 注入超越常规上限的首领级强烈震屏创伤（如首领终结巨型爆炸）。
+    /// </summary>
+    public void AddMassiveShake(float trauma)
+    {
+        if (!ShakeEnabled || trauma <= 0f)
+        {
+            return;
+        }
+
+        _trauma = Mathf.Clamp(Mathf.Max(_trauma, trauma), 0f, 1.55f);
     }
 
     /// <summary>
@@ -124,11 +139,53 @@ public partial class CameraRig : Camera2D
         GlobalPosition = clampedPosition + _punchOffset + shakeOffset;
     }
 
-    private float UpdateZoom(int unitCount, int maxTier, bool nitroActive, float deltaTime)
+    /// <summary>
+    /// 计算常规战斗下车队对应的目标相机中心与缩放值（供演出镜头无缝归位使用）。
+    /// </summary>
+    public (Vector2 Position, float Zoom) ComputeDesiredPose(
+        Vector2 leadPosition,
+        Vector2 convoyCentroid,
+        Vector2 leadVelocity,
+        int unitCount,
+        int maxTier,
+        bool nitroActive,
+        float arenaHalfSize)
+    {
+        Vector2 focusTarget = leadPosition.Lerp(convoyCentroid, 0.35f) + leadVelocity * 0.22f;
+        float desiredZoom = ComputeDesiredZoom(unitCount, maxTier, nitroActive);
+        Vector2 clampedPosition = ClampToArenaBounds(focusTarget, desiredZoom, arenaHalfSize);
+        return (clampedPosition, desiredZoom);
+    }
+
+    /// <summary>
+    /// 以演出机位直接驱动相机基准位置与缩放，同时保留并推进屏幕震动与定向冲击。
+    /// </summary>
+    public void ApplyCinematicPose(Vector2 basePosition, float baseZoom, float deltaTime)
+    {
+        _smoothPosition = basePosition;
+        _basePosition = basePosition;
+        _baseZoom = baseZoom;
+        _initialized = true;
+
+        Vector2 shakeOffset = ComputeShakeOffset(deltaTime);
+        _punchOffset *= Mathf.Exp(-14f * deltaTime);
+        _zoomPunch *= Mathf.Exp(-12f * deltaTime);
+
+        float finalZoom = Mathf.Clamp(_baseZoom + _zoomPunch, 1.18f, 2.35f);
+        Zoom = new Vector2(finalZoom, finalZoom);
+        GlobalPosition = _basePosition + _punchOffset + shakeOffset;
+    }
+
+    private static float ComputeDesiredZoom(int unitCount, int maxTier, bool nitroActive)
     {
         float nitroZoomPenalty = nitroActive ? 0.08f : 0f;
         float rawZoom = 2.05f - (unitCount - 1) * 0.075f - (maxTier - 1) * 0.12f - nitroZoomPenalty;
-        float desiredZoom = Mathf.Clamp(rawZoom, 1.22f, 2.15f);
+        return Mathf.Clamp(rawZoom, 1.22f, 2.15f);
+    }
+
+    private float UpdateZoom(int unitCount, int maxTier, bool nitroActive, float deltaTime)
+    {
+        float desiredZoom = ComputeDesiredZoom(unitCount, maxTier, nitroActive);
 
         float zoomBlend = 1f - Mathf.Exp(-3.5f * deltaTime);
         _baseZoom = Mathf.Lerp(_baseZoom, desiredZoom, zoomBlend);

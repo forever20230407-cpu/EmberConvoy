@@ -40,9 +40,7 @@ public sealed class ConvoyController
     public bool IsMainTractorAlive => Units.Count > 0 && Units[0].IsAlive;
     public int CarriageCount => Mathf.Max(0, Units.Count - 1);
     public Vector2 LeadPosition => Units.Count > 0 ? Units[0].Position : Vector2.Zero;
-    public bool IsDrifting => _drifting;
     public float LeadActualSpeed => Units.Count > 0 && Units[0].IsAlive ? Units[0].ActualSpeed : 0f;
-    public float TurnIntensity => Mathf.Clamp(Mathf.Abs(_driftDelta) / (Mathf.Pi * 0.5f), 0f, 1f);
 
     private int _nextUnitId = 1;
     private int _nextPartInstanceId = 1;
@@ -158,6 +156,14 @@ public sealed class ConvoyController
         FollowLeadTrail(lead, arena, deltaTime);
         UpdateUnitTimersAndPassives(deltaTime);
         EmitTireTracks(decals, deltaTime);
+    }
+
+    public void SetCinematicProtection(bool protectedState)
+    {
+        for (int i = 0; i < Units.Count; i++)
+        {
+            Units[i].CinematicProtected = protectedState;
+        }
     }
 
     public void AddNitro(float amount)

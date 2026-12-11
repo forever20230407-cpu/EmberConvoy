@@ -250,19 +250,41 @@ public partial class ConvoyWorldRenderer : Node2D
 
     private void EnqueueBoss()
     {
-        if (_boss is not { DeathFinished: false } boss || !_cullRect.HasPoint(boss.Entity.Position) ||
+        if (_boss is not { IsBodyVisible: true } boss || !_cullRect.Grow(boss.Entity.Radius * 1.4f).HasPoint(boss.Entity.Position) ||
             !_library.Enemies.TryGetValue(EnemyKind.SiegeBeast, out PrerenderSpriteAsset? asset))
             return;
 
         EnemyEntity enemy = boss.Entity;
-        float collapse = Mathf.SmoothStep(0.12f, 1f, boss.DeathProgress);
+        const float baseScale = BossDefinition.BodyScale;
+        float bodyAlpha = boss.DeathBodyAlpha;
+        if (bodyAlpha <= 0.01f) return;
+
         float stride = enemy.IsWalking ? Mathf.Sin(enemy.WalkDistance * 0.34f) * 0.7f : 0f;
+        Vector2 tremor = boss.ComputeDeathTremorOffset();
+        float scale = baseScale * boss.ComputeDeathScaleMultiplier();
         Color tint = enemy.HitFlashTimer > 0f ? new Color(1.60f, 1.32f, 1.19f) : GetEnemyTint(enemy);
+
         if (boss.State == SiegeState.Dead)
-            tint = new Color(tint.Darkened(collapse * 0.62f), 1f - collapse);
-        Vector2 center = enemy.Position + new Vector2(0f, stride + collapse * 8f);
+        {
+            float overheat = Mathf.SmoothStep(BossDefinition.Death.FocusEnd, BossDefinition.Death.ChainEnd, boss.DeathElapsed);
+            tint = new Color(
+                tint.R * Mathf.Lerp(1.0f, 1.48f, overheat),
+                tint.G * Mathf.Lerp(1.0f, 0.86f, overheat),
+                tint.B * Mathf.Lerp(1.0f, 0.68f, overheat),
+                bodyAlpha);
+        }
+
+        Vector2 center = enemy.Position + tremor + new Vector2(0f, stride * baseScale);
         _drawQueue.Add(new SpriteDrawCommand(enemy.Position.Y, asset, center, enemy.Angle, boss.Aim,
-            Recoil: 0f, 1f - collapse * 0.22f, AnimFrame: 0, tint));
+            Recoil: 0f, scale, AnimFrame: 0, tint));
+
+        float flashAlpha = boss.ComputeDeathFlashOverlay(out Color flashColor);
+        if (flashAlpha > 0.01f && _library.BossFlashMask is { } flashMask)
+        {
+            Color overlayTint = new(flashColor.R, flashColor.G, flashColor.B, flashAlpha * bodyAlpha);
+            _drawQueue.Add(new SpriteDrawCommand(enemy.Position.Y + 0.01f, flashMask, center, enemy.Angle, boss.Aim,
+                Recoil: 0f, scale, AnimFrame: 0, overlayTint));
+        }
     }
 
     private void EnqueueVisibleScraps()
@@ -533,6 +555,10 @@ public partial class ConvoyWorldRenderer : Node2D
         for (int i = 0; i < _enemies.Length; i++)
         {
             EnemyEntity enemy = _enemies[i];
+            if (enemy.Kind == EnemyKind.SiegeBeast)
+            {
+                continue;
+            }
             if (!enemy.Active ||
                 !_cullRect.HasPoint(enemy.Position) ||
                 !_library.Enemies.TryGetValue(enemy.Kind, out PrerenderSpriteAsset? asset))
@@ -546,6 +572,22 @@ public partial class ConvoyWorldRenderer : Node2D
             float shadowScale = Mathf.Max(0.45f, 1f - enemy.JumpZ * 0.015f);
 
             DrawSprite(asset, shadowPos, enemy.Angle, enemy.Angle, 0f, shadowScale, 0, ShadowColor);
+        }
+
+        if (_boss is { IsBodyVisible: true } boss &&
+            _cullRect.Grow(boss.Entity.Radius * 1.4f).HasPoint(boss.Entity.Position) &&
+            _library.Enemies.TryGetValue(EnemyKind.SiegeBeast, out PrerenderSpriteAsset? bossAsset))
+        {
+            float shadowAlpha = boss.DeathBodyAlpha;
+            if (shadowAlpha > 0.01f)
+            {
+                float bossScale = BossDefinition.BodyScale * boss.ComputeDeathScaleMultiplier();
+                Vector2 shadowPos = boss.Entity.Position
+                    + boss.ComputeDeathTremorOffset() * 0.45f
+                    + SunShadowOffset * (0.72f * bossScale);
+                Color bossShadow = new(ShadowColor.R, ShadowColor.G, ShadowColor.B, ShadowColor.A * shadowAlpha);
+                DrawSprite(bossAsset, shadowPos, boss.Entity.Angle, boss.Aim, 0f, bossScale, 0, bossShadow);
+            }
         }
 
         for (int i = 0; i < _units.Count; i++)

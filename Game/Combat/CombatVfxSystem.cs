@@ -50,7 +50,7 @@ public sealed class CombatVfxSystem
             }
 
             if (effect.Kind is EffectKind.Fireball or EffectKind.SmokePuff or EffectKind.ToxicGas
-                or EffectKind.Spark or EffectKind.Debris or EffectKind.AcidDrop)
+                or EffectKind.Spark or EffectKind.Debris or EffectKind.AcidDrop or EffectKind.BossFragment)
             {
                 effect.StartPos += effect.Velocity * deltaTime;
                 if (effect.Drag > 0f)
@@ -747,6 +747,427 @@ public sealed class CombatVfxSystem
                 duration: (float)GD.RandRange(0.14, 0.26),
                 color: sparkColor,
                 drag: 7.5f);
+        }
+    }
+
+    // ==================== 首领 4 秒分段死亡专属特效 ====================
+
+    /// <summary>
+    /// 0.00 ~ 0.15s 致命一击瞬间爆裂闪光环与高压火花。
+    /// </summary>
+    public void SpawnBossFatalHitBurst(Vector2 position, float bodyRadius)
+    {
+        SpawnParticleEffect(
+            EffectKind.BlastFlash,
+            position,
+            Vector2.Zero,
+            startRadius: bodyRadius * 0.72f,
+            endRadius: bodyRadius * 1.48f,
+            width: 1.2f,
+            duration: 0.16f,
+            color: Colors.White,
+            seed: GD.Randf() * Mathf.Tau);
+
+        SpawnRing(position, bodyRadius * 0.35f, bodyRadius * 2.15f, new Color(1f, 0.96f, 0.82f, 0.96f), 5.6f, 0.26f);
+
+        for (int i = 0; i < 16; i++)
+        {
+            float angle = i * (Mathf.Tau / 16f) + (float)GD.RandRange(-0.18, 0.18);
+            float speed = (float)GD.RandRange(190, 410);
+            SpawnParticleEffect(
+                EffectKind.Spark,
+                position + Vector2.FromAngle(angle) * (bodyRadius * 0.25f),
+                Vector2.FromAngle(angle) * speed,
+                startRadius: 2.8f,
+                endRadius: 0.5f,
+                width: 2.4f,
+                duration: (float)GD.RandRange(0.24, 0.46),
+                color: i % 2 == 0 ? new Color(1f, 0.98f, 0.82f) : new Color(1f, 0.72f, 0.26f),
+                drag: 5.2f);
+        }
+    }
+
+    /// <summary>
+    /// 0.45 ~ 2.20s 首领失控阶段持续喷吐的浓烟团与高压火花射流。
+    /// </summary>
+    public void SpawnBossMalfunctionVent(Vector2 center, float bodyRadius, float heat)
+    {
+        // 从机体随机裂口喷出浓烟
+        int smokeCount = heat > 0.6f ? 3 : heat > 0.25f ? 2 : 1;
+        for (int i = 0; i < smokeCount; i++)
+        {
+            float angle = GD.Randf() * Mathf.Tau;
+            float dist = bodyRadius * (float)GD.RandRange(0.18, 0.82);
+            Vector2 origin = center + Vector2.FromAngle(angle) * dist + new Vector2(0f, -12f);
+            Vector2 vel = Vector2.FromAngle(angle) * (float)GD.RandRange(24, 78)
+                + new Vector2((float)GD.RandRange(-22, 22), (float)GD.RandRange(-72, -32));
+            float dark = Mathf.Lerp(0.20f, 0.10f, heat);
+
+            SpawnParticleEffect(
+                EffectKind.SmokePuff,
+                origin,
+                vel,
+                startRadius: (float)GD.RandRange(7f, 13f) * (0.85f + heat * 0.45f),
+                endRadius: (float)GD.RandRange(22f, 38f) * (0.90f + heat * 0.50f),
+                width: 0f,
+                duration: (float)GD.RandRange(0.52, 0.92),
+                color: new Color(dark, dark * 0.9f, dark * 0.85f, 0.78f + heat * 0.14f),
+                drag: 2.8f,
+                seed: GD.Randf() * Mathf.Tau);
+        }
+
+        // 高压电火与熔融火星向四面八方狂喷
+        int sparkCount = Mathf.RoundToInt(Mathf.Lerp(3f, 9f, heat));
+        float jetBaseAngle = GD.Randf() * Mathf.Tau;
+        Vector2 jetOrigin = center + Vector2.FromAngle(jetBaseAngle) * (bodyRadius * (float)GD.RandRange(0.25, 0.85));
+        for (int i = 0; i < sparkCount; i++)
+        {
+            float angle = jetBaseAngle + (float)GD.RandRange(-0.75, 0.75);
+            float speed = (float)GD.RandRange(175, 420) * (0.85f + heat * 0.40f);
+            Color sparkColor = (i % 3 == 0 || heat > 0.75f && GD.Randf() < 0.45f)
+                ? new Color(1f, 0.98f, 0.72f)
+                : new Color(1f, 0.52f + heat * 0.16f, 0.14f);
+
+            SpawnParticleEffect(
+                EffectKind.Spark,
+                jetOrigin,
+                Vector2.FromAngle(angle) * speed,
+                startRadius: (float)GD.RandRange(1.8, 3.2),
+                endRadius: 0.4f,
+                width: (float)GD.RandRange(1.7, 2.8),
+                duration: (float)GD.RandRange(0.18, 0.40),
+                color: sparkColor,
+                drag: (float)GD.RandRange(4.8f, 7.6f));
+        }
+    }
+
+    /// <summary>
+    /// 0.80 ~ 2.20s 机体局部连续殉爆：紧凑火球、焦灼裂弧、浓烟与溅射破片。
+    /// </summary>
+    public void SpawnBossChainExplosion(Vector2 position, float radius, float intensity)
+    {
+        SpawnRichExplosion(position, radius, new Color(1f, 0.54f + intensity * 0.14f, 0.18f), isHeavy: intensity >= 0.55f, useBrokenShockwave: true);
+
+        int fragCount = intensity >= 0.5f ? 3 : 2;
+        for (int i = 0; i < fragCount; i++)
+        {
+            float angle = GD.Randf() * Mathf.Tau;
+            float speed = (float)GD.RandRange(85, 195);
+            SpawnParticleEffect(
+                EffectKind.BossFragment,
+                position,
+                Vector2.FromAngle(angle) * speed,
+                startRadius: (float)GD.RandRange(1.5f, 2.3f),
+                endRadius: 0f,
+                width: 0f,
+                duration: (float)GD.RandRange(0.55, 0.88),
+                color: Colors.White,
+                drag: 1.9f,
+                gravity: 480f,
+                height: (float)GD.RandRange(10f, 24f),
+                velZ: (float)GD.RandRange(95f, 185f),
+                angularVel: (float)GD.RandRange(-13f, 13f),
+                seed: GD.Randf());
+        }
+    }
+
+    /// <summary>
+    /// 2.20 ~ 2.50s 巨型终结爆炸：双层星芒闪光、多重冲击波、巨型火球群、环形浓烟与首波飞散残骸。
+    /// </summary>
+    public void SpawnBossGiantExplosion(Vector2 position, float bodyRadius)
+    {
+        float blastRadius = bodyRadius * 2.55f;
+
+        // 1. 双层白热星芒巨闪
+        float baseSeed = GD.Randf() * Mathf.Tau;
+        SpawnParticleEffect(
+            EffectKind.BlastFlash,
+            position,
+            Vector2.Zero,
+            startRadius: blastRadius * 0.72f,
+            endRadius: blastRadius * 1.42f,
+            width: 1.5f,
+            duration: 0.19f,
+            color: new Color(1f, 0.86f, 0.42f),
+            seed: baseSeed);
+        SpawnParticleEffect(
+            EffectKind.BlastFlash,
+            position,
+            Vector2.Zero,
+            startRadius: blastRadius * 0.50f,
+            endRadius: blastRadius * 1.15f,
+            width: 1.2f,
+            duration: 0.14f,
+            color: Colors.White,
+            seed: baseSeed + 0.39f);
+
+        // 2. 多重高速冲击波环 + 焦灼爆裂弧
+        SpawnRing(position, 18f, blastRadius * 1.65f, new Color(1f, 0.96f, 0.80f, 0.98f), 10.5f, 0.34f);
+        SpawnRing(position, 28f, blastRadius * 2.02f, new Color(1f, 0.62f, 0.20f, 0.82f), 7.2f, 0.48f);
+        SpawnRing(position, 12f, blastRadius * 1.22f, new Color(1f, 0.84f, 0.48f, 0.90f), 6.0f, 0.24f);
+
+        SpawnParticleEffect(
+            EffectKind.ScorchArc,
+            position,
+            Vector2.Zero,
+            startRadius: blastRadius * 0.20f,
+            endRadius: blastRadius * 1.52f,
+            width: 6.2f,
+            duration: 0.36f,
+            color: new Color(1f, 0.78f, 0.30f, 0.94f),
+            seed: GD.Randf() * Mathf.Tau);
+        SpawnParticleEffect(
+            EffectKind.ScorchArc,
+            position,
+            Vector2.Zero,
+            startRadius: blastRadius * 0.32f,
+            endRadius: blastRadius * 1.82f,
+            width: 4.4f,
+            duration: 0.50f,
+            color: new Color(0.92f, 0.42f, 0.14f, 0.72f),
+            seed: GD.Randf() * Mathf.Tau);
+
+        // 3. 18 团翻涌巨型火球（核心 + 内外两圈爆燃）
+        for (int i = 0; i < 18; i++)
+        {
+            bool isCore = i < 3;
+            bool isInner = i < 10;
+            float angle = isCore
+                ? i * (Mathf.Tau / 3f) + (float)GD.RandRange(-0.3, 0.3)
+                : i * (Mathf.Tau / (isInner ? 7f : 8f)) + (float)GD.RandRange(-0.28, 0.28);
+            float offsetDist = isCore ? (float)GD.RandRange(0, 14) : bodyRadius * (isInner ? (float)GD.RandRange(0.28, 0.78) : (float)GD.RandRange(0.75, 1.35));
+            Vector2 outwardVel = isCore
+                ? new Vector2((float)GD.RandRange(-24, 24), (float)GD.RandRange(-28, -8))
+                : Vector2.FromAngle(angle) * (float)GD.RandRange(isInner ? 95 : 155, isInner ? 190 : 285) + new Vector2(0f, -18f);
+
+            float startR = isCore ? (float)GD.RandRange(24, 34) : isInner ? (float)GD.RandRange(16, 26) : (float)GD.RandRange(12, 20);
+            float endR = isCore ? (float)GD.RandRange(62, 78) : isInner ? (float)GD.RandRange(42, 58) : (float)GD.RandRange(30, 46);
+
+            SpawnParticleEffect(
+                EffectKind.Fireball,
+                position + Vector2.FromAngle(angle) * offsetDist,
+                outwardVel,
+                startRadius: startR,
+                endRadius: endR,
+                width: 0f,
+                duration: (float)GD.RandRange(0.38, 0.62),
+                color: new Color(1f, 0.54f, 0.14f),
+                drag: 4.2f,
+                seed: GD.Randf() * Mathf.Tau);
+        }
+
+        // 4. 24 团外扩滚滚黑烟环
+        for (int i = 0; i < 24; i++)
+        {
+            float angle = i * (Mathf.Tau / 24f) + (float)GD.RandRange(-0.18, 0.18);
+            float dist = bodyRadius * (float)GD.RandRange(0.25, 1.15);
+            Vector2 vel = Vector2.FromAngle(angle) * (float)GD.RandRange(85, 220) + new Vector2(0f, (float)GD.RandRange(-46, -12));
+            SpawnParticleEffect(
+                EffectKind.SmokePuff,
+                position + Vector2.FromAngle(angle) * dist,
+                vel,
+                startRadius: (float)GD.RandRange(14, 24),
+                endRadius: (float)GD.RandRange(38, 62),
+                width: 0f,
+                duration: (float)GD.RandRange(0.75, 1.35),
+                color: new Color(0.14f, 0.12f, 0.11f, 0.88f),
+                drag: 2.7f,
+                seed: GD.Randf() * Mathf.Tau);
+        }
+
+        // 5. 52 条四散高能火花射线
+        for (int i = 0; i < 52; i++)
+        {
+            float angle = GD.Randf() * Mathf.Tau;
+            float speed = (float)GD.RandRange(240, 620);
+            SpawnParticleEffect(
+                EffectKind.Spark,
+                position + Vector2.FromAngle(angle) * (float)GD.RandRange(4, 28),
+                Vector2.FromAngle(angle) * speed,
+                startRadius: (float)GD.RandRange(2.4, 4.2),
+                endRadius: 0.4f,
+                width: (float)GD.RandRange(2.0, 3.6),
+                duration: (float)GD.RandRange(0.32, 0.72),
+                color: GD.Randf() < 0.48f ? new Color(1f, 0.96f, 0.68f) : new Color(1f, 0.56f, 0.16f),
+                drag: (float)GD.RandRange(3.6f, 6.2f));
+        }
+
+        // 6. 首波高抛首领装甲碎片与爆裂破片
+        SpawnBossFragmentWave(position, bodyRadius, fragmentCount: 16, debrisCount: 22, speedMul: 1.15f, durationMul: 1.05f);
+    }
+
+    /// <summary>
+    /// 2.34s 二次余波冲击环。
+    /// </summary>
+    public void SpawnBossAftershock(Vector2 position, float bodyRadius)
+    {
+        SpawnRing(position, bodyRadius * 0.30f, bodyRadius * 3.45f, new Color(1f, 0.80f, 0.42f, 0.76f), 5.6f, 0.32f);
+        SpawnParticleEffect(
+            EffectKind.ScorchArc,
+            position,
+            Vector2.Zero,
+            startRadius: bodyRadius * 0.45f,
+            endRadius: bodyRadius * 3.10f,
+            width: 3.8f,
+            duration: 0.34f,
+            color: new Color(1f, 0.58f, 0.18f, 0.72f),
+            seed: GD.Randf() * Mathf.Tau);
+    }
+
+    /// <summary>
+    /// 2.50 ~ 3.00s 大量碎片二次喷散，在弹坑四周高抛弹跳并铺散战场。
+    /// </summary>
+    public void SpawnBossDebrisScatter(Vector2 position, float bodyRadius)
+    {
+        SpawnBossFragmentWave(position, bodyRadius, fragmentCount: 24, debrisCount: 36, speedMul: 1.0f, durationMul: 1.18f);
+
+        for (int i = 0; i < 18; i++)
+        {
+            float angle = GD.Randf() * Mathf.Tau;
+            float speed = (float)GD.RandRange(110, 290);
+            SpawnParticleEffect(
+                EffectKind.Spark,
+                position + Vector2.FromAngle(angle) * (float)GD.RandRange(8, 36),
+                Vector2.FromAngle(angle) * speed,
+                startRadius: (float)GD.RandRange(2.0, 3.4),
+                endRadius: 0.4f,
+                width: (float)GD.RandRange(1.6, 2.6),
+                duration: (float)GD.RandRange(0.35, 0.72),
+                color: i % 2 == 0 ? new Color(1f, 0.88f, 0.48f) : new Color(1f, 0.44f, 0.14f),
+                drag: 3.4f);
+        }
+    }
+
+    /// <summary>
+    /// 重型碎片砸落地面时的溅尘与火星。
+    /// </summary>
+    public void SpawnBossDebrisGroundImpact(Vector2 position)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            float angle = GD.Randf() * Mathf.Tau;
+            SpawnParticleEffect(
+                EffectKind.SmokePuff,
+                position,
+                Vector2.FromAngle(angle) * (float)GD.RandRange(18, 52) + new Vector2(0f, -14f),
+                startRadius: (float)GD.RandRange(5f, 8f),
+                endRadius: (float)GD.RandRange(14f, 22f),
+                width: 0f,
+                duration: (float)GD.RandRange(0.42, 0.68),
+                color: new Color(0.24f, 0.19f, 0.16f, 0.68f),
+                drag: 3.8f,
+                seed: GD.Randf() * Mathf.Tau);
+        }
+
+        for (int i = 0; i < 4; i++)
+        {
+            float angle = GD.Randf() * Mathf.Tau;
+            SpawnParticleEffect(
+                EffectKind.Spark,
+                position,
+                Vector2.FromAngle(angle) * (float)GD.RandRange(70, 160),
+                startRadius: 2.0f,
+                endRadius: 0.4f,
+                width: 1.8f,
+                duration: (float)GD.RandRange(0.18, 0.34),
+                color: new Color(1f, 0.68f, 0.24f),
+                drag: 5.5f);
+        }
+    }
+
+    /// <summary>
+    /// 2.50 ~ 3.85s 巨型焦坑持续飘散的黑烟与余烬火星。
+    /// </summary>
+    public void SpawnBossCraterAftermath(Vector2 center, float radius)
+    {
+        float angle = GD.Randf() * Mathf.Tau;
+        float dist = Mathf.Sqrt(GD.Randf()) * radius * 0.65f;
+        Vector2 pos = center + Vector2.FromAngle(angle) * dist;
+
+        SpawnParticleEffect(
+            EffectKind.SmokePuff,
+            pos,
+            new Vector2((float)GD.RandRange(-18, 18), (float)GD.RandRange(-48, -22)),
+            startRadius: (float)GD.RandRange(9f, 15f),
+            endRadius: (float)GD.RandRange(26f, 44f),
+            width: 0f,
+            duration: (float)GD.RandRange(0.80, 1.30),
+            color: new Color(0.15f, 0.13f, 0.12f, 0.60f),
+            drag: 1.8f,
+            seed: GD.Randf() * Mathf.Tau);
+
+        if (GD.Randf() < 0.72f)
+        {
+            SpawnParticleEffect(
+                EffectKind.Spark,
+                pos,
+                new Vector2((float)GD.RandRange(-35, 35), (float)GD.RandRange(-95, -45)),
+                startRadius: 2.0f,
+                endRadius: 0.4f,
+                width: 1.8f,
+                duration: (float)GD.RandRange(0.35, 0.65),
+                color: GD.Randf() < 0.5f ? new Color(1f, 0.78f, 0.28f) : new Color(1f, 0.42f, 0.12f),
+                drag: 2.2f);
+        }
+    }
+
+    private void SpawnBossFragmentWave(
+        Vector2 position,
+        float bodyRadius,
+        int fragmentCount,
+        int debrisCount,
+        float speedMul,
+        float durationMul)
+    {
+        // 像素风首领装甲碎片（带 2.5D 重力弹跳与余热冷却）
+        for (int i = 0; i < fragmentCount; i++)
+        {
+            float angle = i * (Mathf.Tau / fragmentCount) + (float)GD.RandRange(-0.24, 0.24);
+            float speed = (float)GD.RandRange(95, 295) * speedMul;
+            float spawnDist = (float)GD.RandRange(4, bodyRadius * 0.65f);
+            SpawnParticleEffect(
+                EffectKind.BossFragment,
+                position + Vector2.FromAngle(angle) * spawnDist,
+                Vector2.FromAngle(angle) * speed,
+                startRadius: (float)GD.RandRange(1.8f, 3.9f),
+                endRadius: 0f,
+                width: 0f,
+                duration: (float)GD.RandRange(1.05, 1.65) * durationMul,
+                color: Colors.White,
+                drag: (float)GD.RandRange(1.35f, 2.35f),
+                gravity: (float)GD.RandRange(420f, 540f),
+                height: (float)GD.RandRange(8f, 32f),
+                velZ: (float)GD.RandRange(145f, 320f),
+                angularVel: (float)GD.RandRange(-14f, 14f),
+                seed: GD.Randf());
+        }
+
+        // 焦黑铁片、生物甲壳与焦土破片
+        for (int i = 0; i < debrisCount; i++)
+        {
+            float angle = GD.Randf() * Mathf.Tau;
+            float speed = (float)GD.RandRange(85, 340) * speedMul;
+            float roll = GD.Randf();
+            Color chunkColor = roll < 0.34f
+                ? new Color(0.56f, 0.36f, 0.24f, 0.96f)
+                : roll < 0.68f
+                    ? new Color(0.18f, 0.14f, 0.12f, 0.96f)
+                    : new Color(0.42f, 0.44f, 0.28f, 0.95f);
+
+            SpawnParticleEffect(
+                EffectKind.Debris,
+                position + Vector2.FromAngle(angle) * (float)GD.RandRange(4, bodyRadius * 0.72f),
+                Vector2.FromAngle(angle) * speed,
+                startRadius: (float)GD.RandRange(2.6, 6.2),
+                endRadius: 0f,
+                width: 0f,
+                duration: (float)GD.RandRange(0.88, 1.50) * durationMul,
+                color: chunkColor,
+                drag: (float)GD.RandRange(1.45f, 2.45f),
+                gravity: (float)GD.RandRange(430f, 560f),
+                height: (float)GD.RandRange(4f, 24f),
+                velZ: (float)GD.RandRange(125f, 310f),
+                angularVel: (float)GD.RandRange(-16f, 16f));
         }
     }
 

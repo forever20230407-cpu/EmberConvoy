@@ -1,4 +1,3 @@
-using System;
 using Godot;
 using ConvoyArena.Arena;
 using ConvoyArena.Combat;
@@ -38,6 +37,7 @@ public partial class GameRoot : Node2D
     private int _currentWave = 1;
     private bool _isPaused;
     private bool _manualAttackQueued;
+    private bool _nitroBoostPlayedForHold;
     private float _hitstopTimer;
     private float _worldElapsed;
 
@@ -76,7 +76,7 @@ public partial class GameRoot : Node2D
 
         if (@event is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true }
             && _phase == GamePhase.Combat
-            && !_isPaused && !BossIntroPlaying)
+            && !_isPaused && !BossIntroPlaying && !BossDeathPlaying)
         {
             _manualAttackQueued = true;
         }
@@ -92,6 +92,10 @@ public partial class GameRoot : Node2D
             {
                 StepBossIntro(deltaTime);
             }
+            else if (BossDeathPlaying)
+            {
+                StepBossDeath(deltaTime);
+            }
             else if (_hitstopTimer > 0f)
             {
                 _hitstopTimer = Mathf.Max(0f, _hitstopTimer - deltaTime);
@@ -103,7 +107,7 @@ public partial class GameRoot : Node2D
             }
         }
 
-        if (!BossIntroPlaying) _worldElapsed += deltaTime;
+        if (!BossIntroPlaying && !BossDeathPlaying) _worldElapsed += deltaTime;
         UpdateBossPresentation(deltaTime);
 
         _hazards.RenderFrame(
@@ -124,17 +128,7 @@ public partial class GameRoot : Node2D
             _convoy.IsNitroActive,
             _boss);
 
-        bool isActiveCombat = _phase == GamePhase.Combat && !_isPaused && !BossIntroPlaying;
-        float speedRatio = _convoy.LeadActualSpeed / GameConfig.BaseCruiseSpeed;
-        _sfx.UpdateTractorEngine(
-            isRunning: isActiveCombat && _convoy.IsMainTractorAlive,
-            isPaused: _isPaused,
-            position: _convoy.LeadPosition,
-            speedRatio: speedRatio,
-            isNitro: _convoy.IsNitroActive,
-            isDrifting: _convoy.IsDrifting,
-            turnIntensity: _convoy.TurnIntensity,
-            deltaTime: deltaTime);
+        bool isActiveCombat = _phase == GamePhase.Combat && !_isPaused && !BossIntroPlaying && !BossDeathPlaying;
 
         float manualEnergyCost = _convoy.MainTractor?.TractorManualEnergyCost ?? GameConfig.ManualAttackEnergyCost;
         float manualSplashRadius = _convoy.MainTractor?.TractorManualSplashRadius ?? GameConfig.ManualAttackSplashRadius;
@@ -214,7 +208,7 @@ public partial class GameRoot : Node2D
         _enemies.OnEnemyKilled += (enemy, killDir) =>
         {
             if (_boss?.Entity == enemy)
-                _boss.Die(_combat);
+                BeginBossDeath();
             else
                 _combat.HandleEnemyKilled(enemy, killDir, _convoy, _decals);
         };
@@ -232,13 +226,13 @@ public partial class GameRoot : Node2D
         _enemies.OnChargerWindupStarted += (position, dir) =>
         {
             _combat.HandleChargerWindupStarted(position, dir);
-            _sfx.PlayChargerWindup(position);
+            _sfx.Play(SoundCue.ChargerWindup, position);
         };
 
         _enemies.OnChargerDashStarted += (position, dir) =>
         {
             _combat.HandleChargerDashStarted(position, dir);
-            _sfx.PlayChargerDash(position);
+            _sfx.Play(SoundCue.ChargerDash, position);
         };
 
         _enemies.OnChargerDashTrail += _combat.HandleChargerDashTrail;
@@ -246,19 +240,27 @@ public partial class GameRoot : Node2D
         _enemies.OnChargerWallCrashed += (position, wallNormal) =>
         {
             _combat.HandleChargerWallCrashed(position, wallNormal);
-            _sfx.PlayChargerWallSlam(position);
+            _sfx.Play(SoundCue.ChargerWallSlam, position);
         };
 
         _combat.OnShakeRequested += _camera.AddShake;
+        _combat.OnMassiveShakeRequested += _camera.AddMassiveShake;
         _combat.OnCameraPunchRequested += _camera.AddImpactPunch;
         _combat.OnHitstopRequested += TriggerHitstop;
-        _combat.OnRamImpactAudio += _sfx.PlayRamHit;
-        _combat.OnShockwaveAudio += _sfx.PlayShockwave;
-        _combat.OnManualAttackAudio += _sfx.PlayManualCannon;
-        _combat.OnWeaponFiredAudio += _sfx.PlayWeaponFire;
-        _combat.OnProjectileSplashAudio += _sfx.PlayProjectileSplash;
-        _combat.OnArtilleryExplosionAudio += _sfx.PlayArtilleryExplosion;
-        _combat.OnManualAttackInsufficientEnergy += _sfx.PlayErrorBuzz;
+        _combat.OnHeavyImpact += position => _sfx.Play(SoundCue.HeavyImpact, position);
+        _combat.OnManualAttackFired += (position, mode) => _sfx.Play(mode switch
+        {
+            ManualFireMode.GatlingBarrage => SoundCue.ManualGatling,
+            ManualFireMode.IonRailBeam => SoundCue.ManualMissile,
+            ManualFireMode.EmpNovaBurst => SoundCue.ManualNova,
+            _ => SoundCue.ManualCannon
+        }, position);
+        _combat.OnAutoWeaponFired += _sfx.PlayAutoWeapon;
+        _combat.OnLargeExplosion += position => _sfx.Play(SoundCue.LargeExplosion, position);
+        _combat.OnBossCannonFired += position => _sfx.Play(SoundCue.BossCannon, position);
+        _combat.OnBossFatalHitAudio += position => _sfx.Play(SoundCue.BossFatalHit, position);
+        _combat.OnBossGiantExplosionAudio += position => _sfx.Play(SoundCue.BossGiantExplosion, position);
+        _combat.OnManualAttackInsufficientEnergy += () => _sfx.Play(SoundCue.UiError);
 
         _convoy.OnEngineerScrapGenerated += HandleEngineerScrapGenerated;
         _convoy.OnUnitDisabled += HandleConvoyUnitDisabled;
@@ -304,8 +306,30 @@ public partial class GameRoot : Node2D
         Vector2 aimWorldPos = GetGlobalMousePosition();
 
         _convoy.Update(moveInput, isNitroHeld, _arena, _decals, deltaTime);
+        if (!isNitroHeld)
+        {
+            _nitroBoostPlayedForHold = false;
+        }
+        else if (_convoy.IsNitroActive && !_nitroBoostPlayedForHold)
+        {
+            _nitroBoostPlayedForHold = true;
+            _sfx.Play(SoundCue.NitroBoost, _convoy.LeadPosition);
+        }
+
         _enemies.Update(_convoy, _arena, _decals, deltaTime);
+        if (BossDeathPlaying)
+        {
+            _camera.StepFreezeShake(0f);
+            _hud.UpdateHud(_convoy, _enemies, deltaTime);
+            return;
+        }
         _combat.Update(_convoy, _enemies, _arena, _decals, aimWorldPos, manualFireRequested, manualFireJustPressed, deltaTime, _boss);
+        if (BossDeathPlaying)
+        {
+            _camera.StepFreezeShake(0f);
+            _hud.UpdateHud(_convoy, _enemies, deltaTime);
+            return;
+        }
         if (_bossRequired && _boss?.DeathFinished == true)
         {
             _bossRequired = false;
@@ -358,7 +382,6 @@ public partial class GameRoot : Node2D
 
     private void StartNewRun(int wave = 1)
     {
-        _sfx.PlayLaunchIgnition();
         _isPaused = false;
         _currentWave = 1;
 
@@ -378,6 +401,7 @@ public partial class GameRoot : Node2D
         _phase = GamePhase.Combat;
         _isPaused = false;
         _manualAttackQueued = false;
+        _nitroBoostPlayedForHold = false;
         _hitstopTimer = 0f;
 
         _convoy.PrepareForWaveStart();
@@ -407,7 +431,7 @@ public partial class GameRoot : Node2D
         _combat.ClearForWaveStart();
         _convoy.PrepareForWaveStart();
 
-        _sfx.PlayWaveClear();
+        _sfx.Play(SoundCue.WaveClear);
         _hud.SetHudVisible(false);
         _shopModel.OpenForWave(_currentWave);
         _shopUi.Open(_currentWave, _shopModel, _convoy);
@@ -429,11 +453,12 @@ public partial class GameRoot : Node2D
     private void SetPaused(bool paused)
     {
         _isPaused = paused;
+        _sfx.SetMusicPaused(paused);
         _manualAttackQueued = false;
         _hitstopTimer = 0f;
         if (paused)
         {
-            _sfx.PlayMechSwitch();
+            _sfx.Play(SoundCue.UiInteract);
             _modals.ShowPause(_sfx.Muted, _camera.ShakeEnabled);
         }
         else
@@ -454,10 +479,13 @@ public partial class GameRoot : Node2D
     {
         _combat.SpawnExplosionFlash(position, 10f, 44f, new Color(1f, 0.45f, 0.16f, 0.95f), 0.30f);
         _combat.SpawnRing(position, 10f, 68f, new Color(1f, 0.62f, 0.22f, 0.90f), 4.0f, 0.32f);
-        _sfx.PlayShockwave(position);
         _camera.AddShake(0.36f);
 
-        if (!unit.IsMainTractor)
+        if (unit.IsMainTractor)
+        {
+            _sfx.Play(SoundCue.MainTractorDestroyed, position);
+        }
+        else
         {
             _combat.SpawnFloatingText(position, $"{unit.DisplayName} 暂时损毁!", new Color(1f, 0.42f, 0.32f));
         }
@@ -465,14 +493,14 @@ public partial class GameRoot : Node2D
 
     private void HandleConvoyWallHit(Vector2 position, float damage)
     {
-        _sfx.PlayRamHit(position, isHeavyImpact: true, isFatal: !_convoy.IsMainTractorAlive);
+        _sfx.Play(SoundCue.HeavyImpact, position);
         _camera.AddShake(0.24f);
         _combat.SpawnFloatingText(position, $"-{Mathf.CeilToInt(damage)}", new Color(1f, 0.36f, 0.28f));
     }
 
     private void HandleResumeClicked()
     {
-        _sfx.PlayMechSwitch();
+        _sfx.Play(SoundCue.UiInteract);
         SetPaused(false);
     }
 
@@ -481,7 +509,7 @@ public partial class GameRoot : Node2D
         _sfx.Muted = !_sfx.Muted;
         if (!_sfx.Muted)
         {
-            _sfx.PlayMechSwitch();
+            _sfx.Play(SoundCue.UiInteract);
         }
         _modals.UpdatePauseButtons(_sfx.Muted, _camera.ShakeEnabled);
     }
@@ -489,13 +517,13 @@ public partial class GameRoot : Node2D
     private void HandleToggleShakeClicked()
     {
         _camera.ShakeEnabled = !_camera.ShakeEnabled;
-        _sfx.PlayMechSwitch();
+        _sfx.Play(SoundCue.UiInteract);
         _modals.UpdatePauseButtons(_sfx.Muted, _camera.ShakeEnabled);
     }
 
-    private void NotifyShopActionSucceeded(Action playSfx, string message, Color toastColor)
+    private void NotifyShopActionSucceeded(SoundCue cue, string message, Color toastColor)
     {
-        playSfx();
+        _sfx.Play(cue);
         _shopUi.Refresh(_currentWave, _shopModel, _convoy);
         _shopUi.ShowToast(message, toastColor);
     }
@@ -515,7 +543,7 @@ public partial class GameRoot : Node2D
 
         if (!_convoy.TryBuyOffer(offer, preferredCarriageIndex, out string message, out bool fused))
         {
-            _sfx.PlayErrorBuzz();
+            _sfx.Play(SoundCue.UiError);
             _shopUi.ShowToast(string.IsNullOrEmpty(message) ? "无法购买该商品" : message, PixelUi.AlertSoft);
             return;
         }
@@ -523,7 +551,7 @@ public partial class GameRoot : Node2D
         offer.Sold = true;
         offer.Locked = false;
         NotifyShopActionSucceeded(
-            fused ? _sfx.PlayFusionWeld : _sfx.PlayDockLatch,
+            fused ? SoundCue.ShopFuse : SoundCue.ShopBuy,
             message,
             fused ? PixelUi.FusionGold : PixelUi.IonBright);
     }
@@ -534,7 +562,7 @@ public partial class GameRoot : Node2D
         {
             bool locked = _shopModel.Offers[slotIndex].Locked;
             NotifyShopActionSucceeded(
-                _sfx.PlayMechSwitch,
+                SoundCue.UiInteract,
                 locked ? $"已锁定 [{slotIndex + 1}] 号商品，刷新或下波时将保留" : $"已解除 [{slotIndex + 1}] 号商品锁定",
                 locked ? PixelUi.FusionGold : PixelUi.TextSecondary);
         }
@@ -546,7 +574,7 @@ public partial class GameRoot : Node2D
         {
             string rescuedNote = rescuedCount > 0 ? $"，已将 {rescuedCount} 个模块退回备件库" : "";
             NotifyShopActionSucceeded(
-                _sfx.PlayDismantle,
+                SoundCue.ShopSell,
                 $"已拆解 {soldName}，回收 +{refund} 废铁{rescuedNote}",
                 PixelUi.EmberBright);
         }
@@ -561,13 +589,13 @@ public partial class GameRoot : Node2D
         {
             _convoy.Scrap = scrap;
             NotifyShopActionSucceeded(
-                _sfx.PlayConveyorReroll,
+                SoundCue.ShopRefresh,
                 $"补给已刷新（-{rerollCost} 废铁）",
                 PixelUi.IonBright);
         }
         else
         {
-            _sfx.PlayErrorBuzz();
+            _sfx.Play(SoundCue.UiError);
             _shopUi.ShowToast($"废铁不足，刷新需要 {rerollCost} 废铁", PixelUi.AlertSoft);
         }
     }
@@ -576,11 +604,11 @@ public partial class GameRoot : Node2D
     {
         if (_convoy.TryRandomAssemble(out string message))
         {
-            NotifyShopActionSucceeded(_sfx.PlayFusionWeld, message, PixelUi.FusionGold);
+            NotifyShopActionSucceeded(SoundCue.ShopFuse, message, PixelUi.FusionGold);
         }
         else
         {
-            _sfx.PlayErrorBuzz();
+            _sfx.Play(SoundCue.UiError);
             _shopUi.ShowToast(message, PixelUi.AlertSoft);
         }
     }
@@ -591,7 +619,7 @@ public partial class GameRoot : Node2D
         {
             int newSlotNumber = unitIndex + delta + 1;
             NotifyShopActionSucceeded(
-                _sfx.PlayRailSlide,
+                SoundCue.UiInteract,
                 $"车厢已移至 #{newSlotNumber} 号位，供电直连与相邻光环已更新",
                 PixelUi.AuraMint);
         }
@@ -602,7 +630,7 @@ public partial class GameRoot : Node2D
         if (_convoy.TryFuse(kind, defId, fromTier, out string upgradedName))
         {
             NotifyShopActionSucceeded(
-                _sfx.PlayFusionWeld,
+                SoundCue.ShopFuse,
                 $"二合一升阶完成：{upgradedName}！",
                 PixelUi.FusionGold);
         }
@@ -613,7 +641,7 @@ public partial class GameRoot : Node2D
         if (_convoy.TryEquipSpareTractorPart(spareIndex, out string message, out bool fused))
         {
             NotifyShopActionSucceeded(
-                fused ? _sfx.PlayFusionWeld : _sfx.PlayDockLatch,
+                fused ? SoundCue.ShopFuse : SoundCue.ShopBuy,
                 message,
                 fused ? PixelUi.FusionGold : PixelUi.EmberBright);
         }
@@ -624,7 +652,7 @@ public partial class GameRoot : Node2D
         if (_convoy.TryMountSpareModule(spareIndex, unitIndex, socketIndex, out string message, out bool fused))
         {
             NotifyShopActionSucceeded(
-                fused ? _sfx.PlayFusionWeld : _sfx.PlayDockLatch,
+                fused ? SoundCue.ShopFuse : SoundCue.ShopBuy,
                 message,
                 fused ? PixelUi.FusionGold : PixelUi.GunLime);
         }
@@ -635,7 +663,7 @@ public partial class GameRoot : Node2D
         if (_convoy.TryMoveOrSwapMountedModule(fromUnit, fromSocket, toUnit, toSocket, out string message, out bool fused))
         {
             NotifyShopActionSucceeded(
-                fused ? _sfx.PlayFusionWeld : _sfx.PlayRailSlide,
+                fused ? SoundCue.ShopFuse : SoundCue.UiInteract,
                 message,
                 fused ? PixelUi.FusionGold : PixelUi.IonBright);
         }
@@ -645,11 +673,11 @@ public partial class GameRoot : Node2D
     {
         if (_convoy.TryUnmountModuleToSpare(unitIndex, socketIndex, out string message))
         {
-            NotifyShopActionSucceeded(_sfx.PlayRailSlide, message, PixelUi.TextPrimary);
+            NotifyShopActionSucceeded(SoundCue.UiInteract, message, PixelUi.TextPrimary);
         }
         else
         {
-            _sfx.PlayErrorBuzz();
+            _sfx.Play(SoundCue.UiError);
             _shopUi.ShowToast(message, PixelUi.AlertSoft);
         }
     }
@@ -659,7 +687,7 @@ public partial class GameRoot : Node2D
         if (_convoy.TrySellSpareItem(spareIndex, out int refund, out string soldName))
         {
             NotifyShopActionSucceeded(
-                _sfx.PlayDismantle,
+                SoundCue.ShopSell,
                 $"已拆卖备件 {soldName}，回收 +{refund} 废铁",
                 PixelUi.EmberBright);
         }
@@ -670,7 +698,7 @@ public partial class GameRoot : Node2D
         if (_convoy.TrySellMountedModule(unitIndex, socketIndex, out int refund, out string soldName))
         {
             NotifyShopActionSucceeded(
-                _sfx.PlayDismantle,
+                SoundCue.ShopSell,
                 $"已拆卖模块 {soldName}，回收 +{refund} 废铁",
                 PixelUi.EmberBright);
         }
@@ -678,7 +706,6 @@ public partial class GameRoot : Node2D
 
     private void HandleNextWaveClicked()
     {
-        _sfx.PlayLaunchIgnition();
         _shopUi.Close();
         BeginWave(_currentWave + 1);
     }
@@ -699,6 +726,7 @@ public partial class GameRoot : Node2D
 
     private void TriggerHitstop(float durationSec)
     {
+        if (BossDeathPlaying) return;
         _hitstopTimer = Mathf.Max(_hitstopTimer, Mathf.Clamp(durationSec, 0f, 0.08f));
     }
 

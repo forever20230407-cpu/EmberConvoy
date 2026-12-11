@@ -85,7 +85,19 @@ public sealed class EnemySystem
 
     public void QueryGrid(Vector2 center, float radius, List<int> results)
     {
-        _grid.Query(center, radius + (ActiveBoss != null ? BossDefinition.Enemy.Radius : 0f), results);
+        EnemyEntity? boss = ActiveBoss;
+        // 保留普通敌人的网格查询范围，单独补入体型扩大后可命中的首领。
+        _grid.Query(center, radius + (boss != null ? BossDefinition.BaseCollisionRadius : 0f), results);
+        if (boss != null) AppendBossWithinReach(boss, center, radius, results);
+    }
+
+    private static void AppendBossWithinReach(EnemyEntity boss, Vector2 center, float radius, List<int> results)
+    {
+        float bossReach = radius + boss.Radius;
+        if (center.DistanceSquaredTo(boss.Position) <= bossReach * bossReach && !results.Contains(BossIndex))
+        {
+            results.Add(BossIndex);
+        }
     }
 
     public int FindNearestEnemy(Vector2 origin, float maxRange)
@@ -263,10 +275,13 @@ public sealed class EnemySystem
     /// <summary>
     /// 推进波次刷怪、更新全部活跃敌人并重建空间哈希表。
     /// </summary>
-    public void Update(ConvoyController convoy, ArenaBounds arena, GroundDecalLayer decals, float deltaTime)
+    public void Update(ConvoyController convoy, ArenaBounds arena, GroundDecalLayer decals, float deltaTime, bool suppressSpawning = false)
     {
         RebuildGridAndCount();
-        SpawnWaveEnemies(convoy, arena, deltaTime);
+        if (!suppressSpawning)
+        {
+            SpawnWaveEnemies(convoy, arena, deltaTime);
+        }
 
         for (int i = 0; i < PoolSize; i++)
         {
@@ -509,6 +524,8 @@ public sealed class EnemySystem
     private Vector2 ComputeSeparationForce(int selfIndex, EnemyEntity self)
     {
         _grid.Query(self.Position, self.Radius * 2.1f, _separationBuffer);
+        if (ActiveBoss is { } boss)
+            AppendBossWithinReach(boss, self.Position, self.Radius, _separationBuffer);
 
         Vector2 separation = Vector2.Zero;
         int checkedNeighbors = 0;

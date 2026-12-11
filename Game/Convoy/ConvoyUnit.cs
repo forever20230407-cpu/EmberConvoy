@@ -108,6 +108,7 @@ public sealed class ConvoyUnit
     public float FireCooldown;
     public float ScrapGenTimer;
     public float InvulnTimer;
+    public bool CinematicProtected;
     public float HitFlashTimer;
     public float MergeGlowTimer;
     public float RamRecoilHeat;
@@ -219,6 +220,7 @@ public sealed class ConvoyUnit
         RebuildDerivedStats(resetVitals: true);
 
         InvulnTimer = 0.6f;
+        CinematicProtected = false;
         IsWhipCrushing = false;
         ShieldRegenDelay = 0f;
         FireCooldown = 0f;
@@ -267,7 +269,7 @@ public sealed class ConvoyUnit
     /// </summary>
     public float ApplyDamage(float damage)
     {
-        if (!IsAlive || InvulnTimer > 0f || damage <= 0f)
+        if (!IsAlive || InvulnTimer > 0f || CinematicProtected || damage <= 0f)
         {
             return 0f;
         }

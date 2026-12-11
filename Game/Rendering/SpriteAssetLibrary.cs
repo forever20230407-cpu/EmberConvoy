@@ -18,6 +18,7 @@ public sealed class SpriteAssetLibrary
     public Dictionary<EnemyKind, PrerenderSpriteAsset> Enemies { get; } = new();
     public Dictionary<ProjectileKind, Texture2D> BossProjectiles { get; } = new();
     public Texture2D? BossFragment { get; private set; }
+    public PrerenderSpriteAsset? BossFlashMask { get; private set; }
     public PrerenderSpriteAsset? ScrapPile { get; private set; }
     public Texture2D? ArenaFloorTile { get; private set; }
     public Texture2D? OuterSandTile { get; private set; }
@@ -42,6 +43,7 @@ public sealed class SpriteAssetLibrary
         Enemies.Clear();
         ScrapPile = null;
         BossProjectiles.Clear();
+        BossFlashMask = null;
         LoadBossProjectile(ProjectileKind.SiegeBio, "bio_round");
         LoadBossProjectile(ProjectileKind.SiegeHeavy, "heavy_round");
         LoadBossProjectile(ProjectileKind.SiegeSpore, "spore");
@@ -81,6 +83,10 @@ public sealed class SpriteAssetLibrary
                     ParseSpriteAsset(entry.Value) is { } asset)
                 {
                     Enemies[kind] = asset;
+                    if (kind == EnemyKind.SiegeBeast)
+                    {
+                        BossFlashMask = BuildWhiteSilhouetteAsset(asset);
+                    }
                 }
             }
         }
@@ -93,6 +99,63 @@ public sealed class SpriteAssetLibrary
 
     private static Texture2D? LoadBossTexture(string suffix) =>
         LoadTexture($"res://Assets/Sprites/Prerendered/{BossDefinition.AssetKey}_{suffix}.png");
+
+    private static PrerenderSpriteAsset? BuildWhiteSilhouetteAsset(PrerenderSpriteAsset source)
+    {
+        Texture2D? chassisWhite = BuildWhiteSilhouetteTexture(source.ChassisTexture);
+        if (chassisWhite == null)
+        {
+            return null;
+        }
+
+        Texture2D? turretWhite = source.TurretTexture != null
+            ? BuildWhiteSilhouetteTexture(source.TurretTexture)
+            : null;
+
+        return new PrerenderSpriteAsset
+        {
+            ChassisTexture = chassisWhite,
+            ChassisFrameW = source.ChassisFrameW,
+            ChassisFrameH = source.ChassisFrameH,
+            ChassisOrthoScale = source.ChassisOrthoScale,
+            TurretTexture = turretWhite,
+            TurretFrameW = source.TurretFrameW,
+            TurretFrameH = source.TurretFrameH,
+            TurretPivotX = source.TurretPivotX,
+            TurretPivotY = source.TurretPivotY,
+            TurretPivotZ = source.TurretPivotZ,
+            Directions = source.Directions,
+            AnimFrames = source.AnimFrames,
+            WalkCycleDistance = source.WalkCycleDistance,
+            Cols = source.Cols,
+            CameraTiltDeg = source.CameraTiltDeg,
+            WorldScale = source.WorldScale,
+            PixelArt = source.PixelArt
+        };
+    }
+
+    private static Texture2D? BuildWhiteSilhouetteTexture(Texture2D source)
+    {
+        Image? img = ConvertToRgba8(source);
+        if (img == null)
+        {
+            return null;
+        }
+
+        byte[] data = img.GetData();
+        for (int p = 0; p + 3 < data.Length; p += 4)
+        {
+            if (data[p + 3] > 0)
+            {
+                data[p] = 255;
+                data[p + 1] = 255;
+                data[p + 2] = 255;
+            }
+        }
+
+        Image whiteImg = Image.CreateFromData(img.GetWidth(), img.GetHeight(), false, Image.Format.Rgba8, data);
+        return ImageTexture.CreateFromImage(whiteImg);
+    }
 
     private void LoadBossProjectile(ProjectileKind kind, string suffix)
     {

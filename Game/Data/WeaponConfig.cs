@@ -159,17 +159,6 @@ public sealed record WeaponFireSpec
     public MortarArcSpec? Mortar { get; init; }
     public BeamAttackSpec? Beam { get; init; }
     public RadialPulseSpec? Pulse { get; init; }
-    public bool PlayWeaponFireAudio { get; init; } = true;
-}
-
-/// <summary>
-/// 主车手动技能开火音效通道。
-/// </summary>
-public enum ManualAudioKind
-{
-    ManualCannon = 0,
-    WeaponFire = 1,
-    ShockwaveAtTarget = 2
 }
 
 /// <summary>
@@ -186,9 +175,6 @@ public sealed record ManualAttackSpec
     public float FireShake { get; init; } = 0.20f;
     public float CameraPunchForce { get; init; } = 0f;
     public float CameraPunchZoom { get; init; } = 0f;
-
-    public ManualAudioKind AudioKind { get; init; } = ManualAudioKind.ManualCannon;
-    public WeaponPattern WeaponAudioPattern { get; init; } = WeaponPattern.MainFlak;
 }
 
 /// <summary>
@@ -337,8 +323,7 @@ public static class WeaponConfig
                 Knockback = 90f,
                 ApplySlow = true,
                 RingColor = new Color(0.44f, 0.94f, 1f, 0.88f)
-            },
-            PlayWeaponFireAudio = false
+            }
         },
         [WeaponPattern.PlasmaOverload] = new WeaponFireSpec
         {
@@ -356,8 +341,7 @@ public static class WeaponConfig
                 FlashRangeRatio = 0.40f,
                 FlashDurationSec = 0.24f,
                 FlashColor = new Color(0.32f, 0.96f, 0.86f, 0.38f)
-            },
-            PlayWeaponFireAudio = false
+            }
         },
         [WeaponPattern.MedicBeam] = new WeaponFireSpec
         {
@@ -415,8 +399,7 @@ public static class WeaponConfig
             TurretRecoil = 4.2f,
             FireShake = 0.20f,
             CameraPunchForce = 2.4f,
-            CameraPunchZoom = 0.012f,
-            AudioKind = ManualAudioKind.ManualCannon
+            CameraPunchZoom = 0.012f
         },
         [ManualFireMode.GatlingBarrage] = new ManualAttackSpec
         {
@@ -433,9 +416,7 @@ public static class WeaponConfig
                 Color = new Color(0.86f, 1f, 0.48f)
             },
             TurretRecoil = 2.4f,
-            FireShake = 0.10f,
-            AudioKind = ManualAudioKind.WeaponFire,
-            WeaponAudioPattern = WeaponPattern.GatlingFan
+            FireShake = 0.10f
         },
         [ManualFireMode.IonRailBeam] = new ManualAttackSpec
         {
@@ -462,9 +443,7 @@ public static class WeaponConfig
             TurretRecoil = 4.2f,
             FireShake = 0.24f,
             CameraPunchForce = 2.8f,
-            CameraPunchZoom = 0.015f,
-            AudioKind = ManualAudioKind.WeaponFire,
-            WeaponAudioPattern = WeaponPattern.LaserMissile
+            CameraPunchZoom = 0.015f
         },
         [ManualFireMode.EmpNovaBurst] = new ManualAttackSpec
         {
@@ -497,8 +476,7 @@ public static class WeaponConfig
                 HitstopSec = 0.032f
             },
             TurretRecoil = 4.2f,
-            FireShake = 0.22f,
-            AudioKind = ManualAudioKind.ShockwaveAtTarget
+            FireShake = 0.22f
         }
     };
 

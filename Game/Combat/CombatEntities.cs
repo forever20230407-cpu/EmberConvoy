@@ -35,7 +35,8 @@ public enum EffectKind
     Debris = 9,
     ToxicGas = 10,
     AcidDrop = 11,
-    ScorchArc = 12
+    ScorchArc = 12,
+    BossFragment = 13
 }
 
 /// <summary>
@@ -55,6 +56,7 @@ public sealed class ProjectileEntity
     public Vector2 Position;
     public Vector2 Velocity;
     public Vector2 TargetPos;
+    public Vector2 LaunchVisualOffset;
 
     public float Damage;
     public float Radius;

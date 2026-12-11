@@ -46,14 +46,16 @@ public sealed class CombatSystem
         _manualAttackDuration > 0.001f ? Mathf.Clamp(_manualAttackCooldown / _manualAttackDuration, 0f, 1f) : 0f;
 
     public event Action<float>? OnShakeRequested;
+    public event Action<float>? OnMassiveShakeRequested;
     public event Action<Vector2, float, float>? OnCameraPunchRequested;
     public event Action<float>? OnHitstopRequested;
-    public event Action<Vector2, bool, bool>? OnRamImpactAudio;
-    public event Action<Vector2>? OnShockwaveAudio;
-    public event Action<Vector2>? OnManualAttackAudio;
-    public event Action<Vector2, WeaponPattern, bool>? OnWeaponFiredAudio;
-    public event Action<Vector2, float>? OnProjectileSplashAudio;
-    public event Action<Vector2, int, int>? OnArtilleryExplosionAudio;
+    public event Action<Vector2>? OnHeavyImpact;
+    public event Action<Vector2, ManualFireMode>? OnManualAttackFired;
+    public event Action<Vector2, WeaponPattern>? OnAutoWeaponFired;
+    public event Action<Vector2>? OnLargeExplosion;
+    public event Action<Vector2>? OnBossCannonFired;
+    public event Action<Vector2>? OnBossFatalHitAudio;
+    public event Action<Vector2>? OnBossGiantExplosionAudio;
     public event Action? OnManualAttackInsufficientEnergy;
 
     private static T[] CreatePool<T>(int capacity) where T : new()
@@ -119,7 +121,7 @@ public sealed class CombatSystem
             decals,
             CombatConfig.EnemySpecial.BoomerExplosionColor,
             useBrokenShockwave: true);
-        OnShockwaveAudio?.Invoke(position);
+        OnLargeExplosion?.Invoke(position);
         OnShakeRequested?.Invoke(CombatConfig.EnemySpecial.BoomerDetonateShake);
 
         if (_boomerTextCooldown <= 0f)
@@ -240,6 +242,31 @@ public sealed class CombatSystem
         _vfx.Update(deltaTime);
 
         convoy.NotifyPotentialUnitDeaths(_aliveSnapshot);
+    }
+
+    /// <summary>
+    /// 首领死亡演出期间的分离时间步更新：场内残余弹道/酸液/废铁按慢动作推进，特效池按演出时间步推进，同时抑制杂乱开火与车体碰撞。
+    /// </summary>
+    public void UpdateDuringBossDeath(
+        ConvoyController convoy,
+        EnemySystem enemies,
+        ArenaBounds arena,
+        GroundDecalLayer decals,
+        float simDt,
+        float vfxDt)
+    {
+        if (simDt > 0f)
+        {
+            _boomerTextCooldown = Mathf.Max(0f, _boomerTextCooldown - simDt);
+            UpdateProjectiles(convoy, enemies, arena, decals, simDt);
+            UpdateAcidPools(convoy, simDt);
+            UpdateScraps(convoy, arena, simDt);
+        }
+
+        if (vfxDt > 0f)
+        {
+            _vfx.Update(vfxDt);
+        }
     }
 
     // ==================== 武器索敌与开火 ====================
@@ -369,7 +396,8 @@ public sealed class CombatSystem
             }
         }
 
-        EmitManualAttackAudio(spec, muzzle, targetPos);
+        ManualFireMode mode = tractor.TractorManualMode;
+        OnManualAttackFired?.Invoke(mode == ManualFireMode.EmpNovaBurst ? targetPos : muzzle, mode);
 
         if (shakeToRequest > 0f)
         {
@@ -379,22 +407,6 @@ public sealed class CombatSystem
         if (spec.CameraPunchForce > 0f || spec.CameraPunchZoom > 0f)
         {
             OnCameraPunchRequested?.Invoke(muzzle, spec.CameraPunchForce, spec.CameraPunchZoom);
-        }
-    }
-
-    private void EmitManualAttackAudio(ManualAttackSpec spec, Vector2 muzzle, Vector2 targetPos)
-    {
-        switch (spec.AudioKind)
-        {
-            case ManualAudioKind.WeaponFire:
-                OnWeaponFiredAudio?.Invoke(muzzle, spec.WeaponAudioPattern, true);
-                break;
-            case ManualAudioKind.ShockwaveAtTarget:
-                OnShockwaveAudio?.Invoke(targetPos);
-                break;
-            default:
-                OnManualAttackAudio?.Invoke(muzzle);
-                break;
         }
     }
 
@@ -464,7 +476,6 @@ public sealed class CombatSystem
             accentColor: tractor.AccentColor,
             applyBurn: tractor.BuffElementLevel >= 1,
             applyChain: tractor.BuffElementLevel >= 2,
-            isMainTractor: true,
             targetIndex: targetIndex,
             enemies: enemies);
     }
@@ -538,7 +549,6 @@ public sealed class CombatSystem
                 accentColor: mod.Def.AccentColor,
                 applyBurn: carriage.BuffElementLevel >= 1,
                 applyChain: carriage.BuffElementLevel >= 2,
-                isMainTractor: false,
                 targetIndex: targetIndex,
                 enemies: enemies);
         }
@@ -554,7 +564,6 @@ public sealed class CombatSystem
         Color accentColor,
         bool applyBurn,
         bool applyChain,
-        bool isMainTractor,
         int targetIndex,
         EnemySystem enemies)
     {
@@ -598,10 +607,7 @@ public sealed class CombatSystem
             FireRadialPulse(spec.Pulse, unitPosition, weaponRange, damage, applyBurn, enemies);
         }
 
-        if (spec.PlayWeaponFireAudio)
-        {
-            OnWeaponFiredAudio?.Invoke(muzzle, weapon, isMainTractor);
-        }
+        OnAutoWeaponFired?.Invoke(muzzle, weapon);
     }
 
     private void FireProjectileVolley(
@@ -751,7 +757,6 @@ public sealed class CombatSystem
 
         float endRadius = weaponRange * spec.RangeRatio;
         _vfx.SpawnRing(center, spec.StartRadius, endRadius, spec.RingColor, spec.RingWidth, spec.DurationSec);
-        OnShockwaveAudio?.Invoke(center);
         DamageEnemiesInRadius(
             center,
             endRadius,
@@ -914,8 +919,6 @@ public sealed class CombatSystem
         float nitroDmgMultiplier = isNitroActive ? (CombatConfig.Ram.NitroBaseDamageMul + unit.NitroRamDamageBonus) : 1f;
         float ramDamage = unit.RamDamage * speedScale * whipMultiplier * nitroDmgMultiplier;
 
-        bool isFatal = enemy.Hp <= ramDamage;
-
         float nitroKbMultiplier = isNitroActive ? CombatConfig.Ram.NitroKnockbackMul : 1f;
         float knockbackSpeed = (unit.RamKnockback / Mathf.Max(CombatConfig.Ram.MinEnemyMass, enemy.Mass)) * nitroKbMultiplier;
         Vector2 launchDir = (hitNormal + unit.Velocity.Normalized() * CombatConfig.Ram.LaunchVelocityInheritWeight).Normalized();
@@ -940,8 +943,8 @@ public sealed class CombatSystem
 
         unit.BounceVelZ = Mathf.Max(unit.BounceVelZ, CombatConfig.Ram.UnitBounceVelZ);
 
-        bool isHeavyImpact = enemy.Kind is EnemyKind.Brute or EnemyKind.Charger or EnemyKind.SiegeBeast || isWhipCrushing;
-        OnRamImpactAudio?.Invoke(enemy.Position, isHeavyImpact, isFatal);
+        if (enemy.Kind is EnemyKind.Brute or EnemyKind.Charger or EnemyKind.SiegeBeast || isWhipCrushing)
+            OnHeavyImpact?.Invoke(enemy.Position);
 
         float shakeAmount = enemy.Kind == EnemyKind.Brute
             ? CombatConfig.Ram.ShakeBrute
@@ -993,7 +996,7 @@ public sealed class CombatSystem
         _vfx.SpawnEnemyHitSparks(impactPos, -hitNormal, isFatal: true);
         _vfx.SpawnEnemyHitSparks(impactPos, hitNormal, isFatal: false);
 
-        OnRamImpactAudio?.Invoke(impactPos, true, !unit.IsAlive);
+        OnHeavyImpact?.Invoke(impactPos);
         OnShakeRequested?.Invoke(CombatConfig.EnemySpecial.ChargerImpactShake);
         OnCameraPunchRequested?.Invoke(
             impactPos,
@@ -1058,39 +1061,125 @@ public sealed class CombatSystem
     }
 
     public void FireBossRound(ProjectileKind kind, Vector2 origin, Vector2 velocity,
-        float damage, float radius, float life, Color color) =>
-        SpawnProjectile(true, kind, origin, velocity, damage, radius, 0f, life, color);
+        float damage, float radius, float life, Color color, Vector2 visualOffset = default) =>
+        SpawnProjectile(true, kind, origin, velocity, damage, radius, 0f, life, color, launchVisualOffset: visualOffset);
 
-    public void FireBossLob(Vector2 origin, Vector2 target, float flight, float radius, float damage, float fuse = 0f) =>
+    public void FireBossLob(Vector2 origin, Vector2 visualOrigin, Vector2 target, float flight, float radius, float damage, float fuse = 0f) =>
         SpawnProjectile(true, ProjectileKind.SiegeSpore, origin, (target - origin) / flight,
-            damage, 6f, radius, flight, BossDefinition.BioColor, targetPos: target, mineFuse: fuse);
+            damage, 6f, radius, flight, BossDefinition.BioColor, targetPos: target, mineFuse: fuse,
+            launchVisualOffset: visualOrigin - origin);
 
-    public void PlayBossCannon(Vector2 position, Vector2 direction)
+    public void PlayBossCannon(Vector2 position, Vector2 flash, Vector2 direction)
     {
-        Vector2 flash = position - direction * (BossDefinition.MuzzleDistance - BossDefinition.VisualMuzzleDistance)
-            - Vector2.Down * BossDefinition.MuzzleHeight;
-        _vfx.SpawnMuzzleFlash(flash, flash + direction * 13f, 9f, 0.11f, BossDefinition.HeavyColor);
-        OnWeaponFiredAudio?.Invoke(position, WeaponPattern.SawMortar, false);
+        _vfx.SpawnMuzzleFlash(flash, flash + direction * (13f * BossDefinition.BodyScale),
+            9f * BossDefinition.BodyScale, 0.11f, BossDefinition.HeavyColor);
+        OnBossCannonFired?.Invoke(position);
     }
 
-    public void PlayBossDeathBeat(EnemyEntity boss, int beat, GroundDecalLayer decals)
+    public void PlayBossFatalHit(EnemyEntity boss)
     {
-        bool final = beat == BossDefinition.DeathBeats.Length - 1;
-        Vector2 offset = final ? Vector2.Zero : Vector2.FromAngle(boss.Angle + beat * 2.4f) * 16f;
-        Vector2 position = boss.Position + offset;
-        float radius = final ? 43f : 18f + beat * 4f;
-        ShowExplosion(position, radius, decals, BossDefinition.HeavyColor, useBrokenShockwave: final);
-        OnProjectileSplashAudio?.Invoke(position, radius);
-        if (final)
+        _vfx.SpawnBossFatalHitBurst(boss.Position, boss.Radius);
+        OnBossFatalHitAudio?.Invoke(boss.Position);
+        OnShakeRequested?.Invoke(0.48f);
+        OnCameraPunchRequested?.Invoke(boss.Position, 6.8f, 0.048f);
+    }
+
+    public void EmitBossDeathMalfunctionVent(EnemyEntity boss, float heat)
+    {
+        _vfx.SpawnBossMalfunctionVent(boss.Position, boss.Radius, heat);
+    }
+
+    public void PlayBossDeathChainBeat(EnemyEntity boss, int beat, int totalBeats, GroundDecalLayer decals)
+    {
+        float intensity = totalBeats > 1 ? (float)beat / (totalBeats - 1) : 1f;
+        float angle = boss.Angle + beat * 2.39996f + (float)GD.RandRange(-0.22, 0.22);
+        float distFactor = Mathf.Lerp(0.84f, 0.24f, intensity * 0.72f) * (float)GD.RandRange(0.76, 1.08);
+        Vector2 position = boss.Position + Vector2.FromAngle(angle) * (boss.Radius * distFactor);
+        float blastRadius = Mathf.Lerp(36f, 70f, intensity);
+
+        _vfx.SpawnBossChainExplosion(position, blastRadius, intensity);
+        if (beat % 2 == 0)
         {
-            OnShakeRequested?.Invoke(0.36f);
-            _vfx.SpawnEnemyDeathSplat(boss, decals);
-            for (int pile = 0; pile < 6; pile++)
-            {
-                Vector2 dir = Vector2.FromAngle(pile * Mathf.Tau / 6f);
-                SpawnScrapDrop(boss.Position + dir * 10f, boss.Spec.ScrapDrop / 6, dir);
-            }
+            decals.AddCrater(position, blastRadius * 0.42f, maxAge: 28f);
         }
+        else
+        {
+            decals.AddSplat(position, blastRadius * 0.40f, new Color(0.11f, 0.09f, 0.07f, 0.48f), 26f);
+        }
+
+        OnShakeRequested?.Invoke(Mathf.Lerp(0.20f, 0.42f, intensity));
+        OnCameraPunchRequested?.Invoke(position, Mathf.Lerp(2.4f, 5.2f, intensity), Mathf.Lerp(0.010f, 0.022f, intensity));
+    }
+
+    public void PlayBossDeathGiantExplosion(EnemyEntity boss, EnemySystem enemies, GroundDecalLayer decals)
+    {
+        Vector2 center = boss.Position;
+
+        // 地面巨型焦痕弹坑 + 中心腐化油渍
+        decals.AddBossScorch(center, boss.Radius * 1.92f, maxAge: 52f);
+        decals.AddSplat(center, boss.Radius * 1.15f, new Color(0.13f, 0.14f, 0.08f, 0.42f), 40f);
+
+        _vfx.SpawnBossGiantExplosion(center, boss.Radius);
+        OnBossGiantExplosionAudio?.Invoke(center);
+        OnMassiveShakeRequested?.Invoke(1.48f);
+        OnCameraPunchRequested?.Invoke(center, 11f, 0.075f);
+
+        // 冲击波将附近普通敌人震开，增强巨型爆炸的空间压迫感
+        float shockwavePushRadius = boss.Radius * 4.2f;
+        enemies.QueryGrid(center, shockwavePushRadius, _aoeBuffer);
+        for (int q = 0; q < _aoeBuffer.Count; q++)
+        {
+            int enemyIndex = _aoeBuffer[q];
+            EnemyEntity other = enemies.Enemies[enemyIndex];
+            if (!other.Active || other.Kind == EnemyKind.SiegeBeast) continue;
+            Vector2 delta = other.Position - center;
+            float distSq = delta.LengthSquared();
+            if (distSq > shockwavePushRadius * shockwavePushRadius) continue;
+            Vector2 pushDir = distSq > 1f ? delta / Mathf.Sqrt(distSq) : Vector2.FromAngle(GD.Randf() * Mathf.Tau);
+            float falloff = 1f - Mathf.Sqrt(distSq) / shockwavePushRadius;
+            enemies.ApplyKnockback(enemyIndex, pushDir * Mathf.Lerp(140f, 360f, falloff), staggerDuration: 0.45f);
+        }
+    }
+
+    public void PlayBossDeathAftershock(EnemyEntity boss)
+    {
+        _vfx.SpawnBossAftershock(boss.Position, boss.Radius);
+        OnMassiveShakeRequested?.Invoke(1.08f);
+    }
+
+    public void PlayBossDeathDebrisScatter(EnemyEntity boss, GroundDecalLayer decals)
+    {
+        _vfx.SpawnBossDebrisScatter(boss.Position, boss.Radius);
+        OnShakeRequested?.Invoke(0.34f);
+
+        // 喷射首领掉落的废铁堆
+        const int pileCount = 9;
+        int perPile = Mathf.Max(1, boss.Spec.ScrapDrop / pileCount);
+        int remainder = Mathf.Max(0, boss.Spec.ScrapDrop - perPile * pileCount);
+        for (int pile = 0; pile < pileCount; pile++)
+        {
+            float angle = pile * (Mathf.Tau / pileCount) + (float)GD.RandRange(-0.18, 0.18);
+            Vector2 dir = Vector2.FromAngle(angle);
+            int value = perPile + (pile < remainder ? 1 : 0);
+            SpawnScrapDrop(boss.Position + dir * (float)GD.RandRange(14, 34), value, dir * 135f);
+        }
+    }
+
+    public void PlayBossDeathDebrisGroundImpact(EnemyEntity boss, int impactIndex, GroundDecalLayer decals)
+    {
+        float angle = impactIndex * 2.39996f + boss.Angle + (float)GD.RandRange(-0.26, 0.26);
+        float dist = boss.Radius * (float)GD.RandRange(1.22, 2.08);
+        Vector2 impactPos = boss.Position + Vector2.FromAngle(angle) * dist;
+
+        decals.AddCrater(impactPos, (float)GD.RandRange(18, 28), maxAge: 36f);
+        decals.AddSplat(impactPos, (float)GD.RandRange(14, 22), new Color(0.08f, 0.06f, 0.05f, 0.52f), 34f);
+        _vfx.SpawnBossDebrisGroundImpact(impactPos);
+        OnShakeRequested?.Invoke(0.18f);
+    }
+
+    public void EmitBossCraterAftermath(Vector2 center)
+    {
+        _vfx.SpawnBossCraterAftermath(center, BossDefinition.CollisionRadius * 1.35f);
     }
 
     private void UpdateBossProjectile(ProjectileEntity shot, ConvoyController convoy, ArenaBounds arena,
@@ -1115,7 +1204,6 @@ public sealed class CombatSystem
 
             shot.Active = false;
             ShowExplosion(shot.TargetPos, shot.SplashRadius, decals, BossDefinition.HeavyColor, useBrokenShockwave: true);
-            OnProjectileSplashAudio?.Invoke(shot.TargetPos, shot.SplashRadius);
             foreach (ConvoyUnit unit in convoy.Units)
             {
                 float reach = shot.SplashRadius + unit.CollisionRadius;
@@ -1257,7 +1345,7 @@ public sealed class CombatSystem
 
             if (isHeavyArtillery)
             {
-                OnArtilleryExplosionAudio?.Invoke(projectile.Position, hitCount, killCount);
+                OnLargeExplosion?.Invoke(projectile.Position);
 
                 bool isMultiKill = killCount >= CombatConfig.Explosion.ArtilleryMultiKillThreshold;
                 float hitstop = isMultiKill
@@ -1279,7 +1367,6 @@ public sealed class CombatSystem
             }
             else
             {
-                OnShockwaveAudio?.Invoke(projectile.Position);
                 OnShakeRequested?.Invoke(CombatConfig.Explosion.AutoMortarShake);
             }
         }
@@ -1312,7 +1399,6 @@ public sealed class CombatSystem
                     projectile.Color,
                     projectile.ApplyBurn,
                     knockback);
-                OnProjectileSplashAudio?.Invoke(projectile.Position, projectile.SplashRadius);
             }
             else
             {
@@ -1703,7 +1789,8 @@ public sealed class CombatSystem
         float knockback = CombatConfig.Explosion.DefaultKnockback,
         float launchVelZ = 0f,
         bool isManualArtillery = false,
-        float mineFuse = 0f)
+        float mineFuse = 0f,
+        Vector2 launchVisualOffset = default)
     {
         int first = kind >= ProjectileKind.SiegeBio ? MaxProjectiles - 1 : 0;
         int step = first == 0 ? 1 : -1;
@@ -1723,6 +1810,7 @@ public sealed class CombatSystem
             projectile.Position = position;
             projectile.Velocity = velocity;
             projectile.TargetPos = targetPos;
+            projectile.LaunchVisualOffset = launchVisualOffset;
             projectile.Damage = damage;
             projectile.Radius = radius;
             projectile.SplashRadius = splashRadius;

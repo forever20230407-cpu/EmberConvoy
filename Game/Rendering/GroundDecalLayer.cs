@@ -38,12 +38,25 @@ public partial class GroundDecalLayer : Node2D
         public bool Active;
     }
 
+    private struct BossScorchDecal
+    {
+        public Vector2 Position;
+        public float Radius;
+        public float Seed;
+        public float Age;
+        public float MaxAge;
+        public bool Active;
+    }
+
     private readonly TrackDecal[] _tracks = new TrackDecal[1200];
     private readonly SplatDecal[] _splats = new SplatDecal[360];
     private readonly CraterDecal[] _craters = new CraterDecal[64];
+    private readonly BossScorchDecal[] _bossScorches = new BossScorchDecal[4];
+    private readonly Vector2[] _scorchTri = new Vector2[3];
     private int _trackHead;
     private int _splatHead;
     private int _craterHead;
+    private int _bossScorchHead;
 
     public void Initialize()
     {
@@ -67,9 +80,15 @@ public partial class GroundDecalLayer : Node2D
             _craters[i].Active = false;
         }
 
+        for (int i = 0; i < _bossScorches.Length; i++)
+        {
+            _bossScorches[i].Active = false;
+        }
+
         _trackHead = 0;
         _splatHead = 0;
         _craterHead = 0;
+        _bossScorchHead = 0;
         QueueRedraw();
     }
 
@@ -136,6 +155,24 @@ public partial class GroundDecalLayer : Node2D
         _craterHead = (_craterHead + 1) % _craters.Length;
     }
 
+    /// <summary>
+    /// 添加首领毁灭后遗留在地面上的巨型焦痕弹坑（含放射焦裂纹与持续余烬炽光）。
+    /// </summary>
+    public void AddBossScorch(Vector2 position, float radius, float maxAge = 45f)
+    {
+        _bossScorches[_bossScorchHead] = new BossScorchDecal
+        {
+            Position = position,
+            Radius = radius,
+            Seed = GD.Randf() * Mathf.Tau,
+            Age = 0f,
+            MaxAge = maxAge,
+            Active = true
+        };
+
+        _bossScorchHead = (_bossScorchHead + 1) % _bossScorches.Length;
+    }
+
     public void Step(float deltaTime)
     {
         for (int i = 0; i < _tracks.Length; i++)
@@ -180,11 +217,36 @@ public partial class GroundDecalLayer : Node2D
             }
         }
 
+        for (int i = 0; i < _bossScorches.Length; i++)
+        {
+            if (!_bossScorches[i].Active)
+            {
+                continue;
+            }
+
+            _bossScorches[i].Age += deltaTime;
+            if (_bossScorches[i].Age >= _bossScorches[i].MaxAge)
+            {
+                _bossScorches[i].Active = false;
+            }
+        }
+
         QueueRedraw();
     }
 
     public override void _Draw()
     {
+        for (int i = 0; i < _bossScorches.Length; i++)
+        {
+            ref BossScorchDecal scorch = ref _bossScorches[i];
+            if (!scorch.Active)
+            {
+                continue;
+            }
+
+            DrawBossScorch(ref scorch);
+        }
+
         for (int i = 0; i < _craters.Length; i++)
         {
             ref CraterDecal crater = ref _craters[i];
@@ -256,6 +318,78 @@ public partial class GroundDecalLayer : Node2D
             float heatSq = heat * heat;
             DrawCircle(crater.Position, r * 0.36f, new Color(0.95f, 0.34f, 0.08f, 0.48f * heatSq));
             DrawCircle(crater.Position, r * 0.18f, new Color(1f, 0.72f, 0.24f, 0.60f * heatSq));
+        }
+    }
+
+    private void DrawBossScorch(ref BossScorchDecal scorch)
+    {
+        float fadeProgress = Mathf.Clamp((scorch.Age - scorch.MaxAge * 0.78f) / (scorch.MaxAge * 0.22f), 0f, 1f);
+        float alpha = 1f - fadeProgress;
+        float r = scorch.Radius;
+        Vector2 pos = scorch.Position;
+
+        // 1. 巨幅外围烟熏扩散区与不规则焦黑瓣片
+        DrawCircle(pos, r * 1.24f, new Color(0.06f, 0.045f, 0.038f, 0.24f * alpha));
+        DrawCircle(pos, r * 0.98f, new Color(0.05f, 0.038f, 0.032f, 0.46f * alpha));
+        for (int lobe = 0; lobe < 8; lobe++)
+        {
+            float a = scorch.Seed + lobe * (Mathf.Tau / 8f) + Mathf.Sin(scorch.Seed * 2.1f + lobe) * 0.25f;
+            float dist = r * (0.44f + 0.22f * Mathf.Abs(Mathf.Cos(scorch.Seed + lobe * 1.7f)));
+            float lobeR = r * (0.36f + 0.14f * Mathf.Abs(Mathf.Sin(scorch.Seed * 1.4f + lobe * 2.3f)));
+            DrawCircle(pos + Vector2.FromAngle(a) * dist, lobeR, new Color(0.05f, 0.038f, 0.030f, 0.34f * alpha));
+        }
+
+        // 2. 14 道尖尾渐变放射状焦灼冲击痕（宽根部向尖端收束，避免生硬等宽细线）
+        const int rayCount = 14;
+        for (int k = 0; k < rayCount; k++)
+        {
+            float angle = scorch.Seed + k * (Mathf.Tau / rayCount) + Mathf.Sin(scorch.Seed * 3.3f + k * 2.1f) * 0.18f;
+            bool isMajor = (k & 1) == 0;
+            float rayLen = r * ((isMajor ? 1.26f : 1.02f) + 0.28f * Mathf.Abs(Mathf.Sin(scorch.Seed + k * 1.6f)));
+            float baseHalfW = r * (isMajor ? 0.085f : 0.052f);
+            Vector2 dir = Vector2.FromAngle(angle);
+            Vector2 side = dir.Orthogonal();
+            float bend = Mathf.Sin(scorch.Seed * 2.5f + k * 3.1f) * (r * 0.05f);
+
+            Vector2 root = pos + dir * (r * 0.34f);
+            Vector2 tip = pos + dir * rayLen + side * bend;
+            _scorchTri[0] = root - side * baseHalfW;
+            _scorchTri[1] = root + side * baseHalfW;
+            _scorchTri[2] = tip;
+            Color rayColor = new(0.045f, 0.032f, 0.026f, (isMajor ? 0.56f : 0.38f) * alpha);
+            DrawColoredPolygon(_scorchTri, rayColor);
+        }
+
+        // 3. 翻起焦土外唇与深层炸坑凹腔
+        DrawArc(pos, r * 0.72f, 0f, Mathf.Tau, 32, new Color(0.38f, 0.26f, 0.17f, 0.50f * alpha), 4.0f);
+        DrawArc(pos, r * 0.64f, 0f, Mathf.Tau, 32, new Color(0.14f, 0.09f, 0.06f, 0.68f * alpha), 3.0f);
+        DrawCircle(pos, r * 0.58f, new Color(0.042f, 0.032f, 0.026f, 0.80f * alpha));
+        DrawCircle(pos + new Vector2(2.5f, 2.5f), r * 0.38f, new Color(0.022f, 0.018f, 0.014f, 0.86f * alpha));
+
+        // 4. 爆炸后 6.5 秒内核心与焦裂纹残留炽热熔红余烬，随时间缓慢冷却
+        const float heatDuration = 6.5f;
+        if (scorch.Age < heatDuration)
+        {
+            float heat = 1f - scorch.Age / heatDuration;
+            float heatGlow = heat * heat;
+            DrawCircle(pos, r * 0.44f, new Color(0.92f, 0.28f, 0.06f, 0.44f * heatGlow));
+            DrawCircle(pos, r * 0.25f, new Color(1f, 0.62f, 0.16f, 0.62f * heatGlow));
+            DrawCircle(pos, r * 0.12f, new Color(1f, 0.90f, 0.52f, 0.58f * heatGlow * heat));
+
+            for (int c = 0; c < 7; c++)
+            {
+                float crackAngle = scorch.Seed + c * (Mathf.Tau / 7f);
+                Vector2 dir = Vector2.FromAngle(crackAngle);
+                Vector2 side = dir.Orthogonal();
+                float len = r * (0.44f + 0.18f * (c % 2));
+                Vector2 mid = pos + dir * (len * 0.52f) + side * ((c % 2 == 0 ? 1f : -1f) * 6f);
+                Vector2 end = pos + dir * len;
+                Color crackOuter = new(0.95f, 0.34f, 0.08f, 0.56f * heatGlow);
+                Color crackInner = new(1f, 0.78f, 0.28f, 0.64f * heatGlow * heat);
+                DrawLine(pos + dir * (r * 0.10f), mid, crackOuter, 3.2f);
+                DrawLine(mid, end, crackOuter, 1.8f);
+                DrawLine(pos + dir * (r * 0.10f), mid, crackInner, 1.4f);
+            }
         }
     }
 }

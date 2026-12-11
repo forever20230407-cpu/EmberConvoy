@@ -96,7 +96,7 @@ public partial class CombatOverlayRenderer : Node2D
     {
         DrawBossWarnings();
         DrawProjectiles();
-        DrawBossFragments();
+        DrawBossDeathOverlay();
         DrawEffects();
 
         if (_showOverheadBars)
@@ -256,7 +256,7 @@ public partial class CombatOverlayRenderer : Node2D
         {
             VisualEffectEntity effect = _effects[i];
             if (effect.Active && effect.Kind is EffectKind.SmokePuff or EffectKind.ToxicGas
-                or EffectKind.Debris or EffectKind.Ring or EffectKind.ScorchArc)
+                or EffectKind.Debris or EffectKind.BossFragment or EffectKind.Ring or EffectKind.ScorchArc)
             {
                 DrawSingleEffect(effect);
             }
@@ -349,6 +349,12 @@ public partial class CombatOverlayRenderer : Node2D
             case EffectKind.Debris:
             {
                 DrawDebrisChunk(effect, progress, alpha);
+                break;
+            }
+
+            case EffectKind.BossFragment:
+            {
+                DrawBossFragment(effect, progress, alpha);
                 break;
             }
 

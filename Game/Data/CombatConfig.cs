@@ -17,7 +17,7 @@ public static class CombatConfig
         public const int MaxProjectiles = 320;
         public const int MaxScraps = 300;
         public const int MaxAcidPools = 40;
-        public const int MaxEffects = 480;
+        public const int MaxEffects = 960;
     }
 
     /// <summary>

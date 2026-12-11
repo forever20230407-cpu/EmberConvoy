@@ -8,15 +8,24 @@ public partial class BossHud : Control
 {
     private const float BannerIn = 0.6f;
     private const float BannerOut = 2.6f;
+    private const float KillBannerIn = 0.20f;
+    private const float KillBannerHoldEnd = 0.86f;
+    private const float KillBannerTotal = 1.32f;
     private static readonly Color Panel = new("#211e1c");
     private static readonly Color Edge = new("#82513c");
     private static readonly Color Rust = new("#a24e3c");
     private static readonly Color Trail = new("#d18c63");
+    private static readonly Color VictoryPanel = new("#1a1510");
+    private static readonly Color VictoryEdge = PixelUi.FusionGold;
+    private static readonly Color VictoryAccent = PixelUi.EmberBright;
     private static readonly float[] PhaseMarkers = { PhaseThreeHp, PhaseTwoHp };
 
     private Font _font = null!;
     private Font _numbers = null!;
     private float _intro;
+    private float _deathTime = -1f;
+    private float _killBannerTime = -1f;
+    private bool _killBannerTriggered;
     private float _hp;
     private float _trailHp;
     private float _barAlpha;
@@ -37,6 +46,9 @@ public partial class BossHud : Control
     public void ResetDisplay()
     {
         _intro = -1f;
+        _deathTime = -1f;
+        _killBannerTime = -1f;
+        _killBannerTriggered = false;
         _hp = _trailHp = _barAlpha = _holdTrail = _flash = 0f;
         _phase = 0;
         _debugText = null;
@@ -66,15 +78,37 @@ public partial class BossHud : Control
             _hp = hp;
             _holdTrail = Mathf.Max(0f, _holdTrail - dt);
             if (_holdTrail <= 0f)
-                _trailHp = Mathf.Max(_hp, Mathf.MoveToward(_trailHp, _hp, dt * (boss.DeathProgress > 0f ? 2f : 0.45f)));
+                _trailHp = Mathf.Max(_hp, Mathf.MoveToward(_trailHp, _hp, dt * (boss.State == SiegeState.Dead ? 1.85f : 0.45f)));
 
-            _barAlpha = boss.State == SiegeState.Dead
-                ? Mathf.Min(_barAlpha, 1f - Mathf.SmoothStep(0.26f, 0.92f, boss.DeathProgress))
-                : Mathf.MoveToward(_barAlpha, 1f, dt * 4f);
+            if (boss.State == SiegeState.Dead)
+            {
+                _deathTime = boss.DeathFinished ? -1f : boss.DeathElapsed;
+                _barAlpha = Mathf.Min(_barAlpha, 1f - Mathf.SmoothStep(0.38f, 1.05f, boss.DeathElapsed));
+                if (!_killBannerTriggered && boss.DeathElapsed >= Death.BannerStart)
+                {
+                    _killBannerTriggered = true;
+                    _killBannerTime = 0f;
+                }
+            }
+            else
+            {
+                _deathTime = -1f;
+                _barAlpha = Mathf.MoveToward(_barAlpha, 1f, dt * 4f);
+            }
         }
         else if (intro < 0f)
         {
             _barAlpha = 0f;
+            _deathTime = -1f;
+        }
+
+        if (_killBannerTime >= 0f)
+        {
+            _killBannerTime += dt;
+            if (_killBannerTime >= KillBannerTotal)
+            {
+                _killBannerTime = -1f;
+            }
         }
 
         _flash = Mathf.Max(0f, _flash - dt);
@@ -86,7 +120,9 @@ public partial class BossHud : Control
         if (_font == null) return;
         Vector2 screen = GetViewportRect().Size;
         if (_intro >= 0.4f) DrawIntro(screen);
+        if (_deathTime >= 0f) DrawDeathEffects(screen);
         if (_barAlpha > 0f) DrawHealth(screen);
+        if (_killBannerTime >= 0f) DrawKillBanner(screen);
         if (_debugText != null)
         {
             string[] lines = _debugText.Split('\n');
@@ -98,6 +134,116 @@ public partial class BossHud : Control
                 pos.Y += 17f;
             }
         }
+    }
+
+    private void DrawDeathEffects(Vector2 screen)
+    {
+        float t = _deathTime;
+
+        // 0.15 ~ 3.55s：柔和电影暗角边框，引导玩家注意力集中在 Boss 身上
+        if (t >= Death.HitstopEnd && t < 3.55f)
+        {
+            float vignetteAlpha = Mathf.SmoothStep(Death.HitstopEnd, 0.58f, t)
+                * (1f - Mathf.SmoothStep(2.90f, 3.55f, t));
+            if (vignetteAlpha > 0.01f)
+            {
+                for (int i = 0; i < 8; i++)
+                {
+                    float inset = i * 6f + 3f;
+                    DrawRect(
+                        new Rect2(Vector2.One * inset, screen - Vector2.One * inset * 2f),
+                        new Color(0.06f, 0.04f, 0.03f, vignetteAlpha * (0.28f - i * 0.030f)),
+                        filled: false,
+                        width: 6f);
+                }
+            }
+        }
+
+        // 0.00 ~ 0.15s：致命一击瞬间的锐利微白全屏闪光
+        if (t < Death.HitstopEnd)
+        {
+            float hitFlash = 1f - t / Death.HitstopEnd;
+            DrawRect(new Rect2(Vector2.Zero, screen), new Color(1f, 0.99f, 0.94f, 0.22f * hitFlash));
+        }
+
+        // 2.20 ~ 2.54s：巨型爆炸触发瞬间的强烈炽白冲击全屏闪光
+        if (t >= Death.ChainEnd && t < 2.54f)
+        {
+            float u = (t - Death.ChainEnd) / (2.54f - Death.ChainEnd);
+            float blastFlash = Mathf.Pow(1f - Mathf.Clamp(u, 0f, 1f), 2.15f);
+            Color flashColor = new Color(1f, 0.97f, 0.88f).Lerp(new Color(1f, 0.76f, 0.36f), u);
+            DrawRect(new Rect2(Vector2.Zero, screen), new Color(flashColor.R, flashColor.G, flashColor.B, 0.56f * blastFlash));
+        }
+    }
+
+    private void DrawKillBanner(Vector2 screen)
+    {
+        float bt = _killBannerTime;
+        float enter = Mathf.SmoothStep(0f, 1f, bt / KillBannerIn);
+        float exit = Mathf.SmoothStep(0f, 1f, (bt - KillBannerHoldEnd) / (KillBannerTotal - KillBannerHoldEnd));
+        float alpha = enter * (1f - exit);
+        if (alpha <= 0.01f) return;
+
+        // 柔和金橙凯旋边缘辉光
+        for (int i = 0; i < 6; i++)
+        {
+            float inset = i * 4f + 2f;
+            DrawRect(
+                new Rect2(Vector2.One * inset, screen - Vector2.One * inset * 2f),
+                new Color(VictoryEdge.R, VictoryEdge.G, VictoryEdge.B, alpha * (0.18f - i * 0.025f)),
+                filled: false,
+                width: 4f);
+        }
+
+        float slideX = (-0.28f * (1f - enter) + 0.32f * exit) * screen.X;
+        Vector2 top = new(Mathf.Round(slideX), Mathf.Round(screen.Y * 0.35f - 62f));
+        const float bannerHeight = 124f;
+        var rect = new Rect2(top, new Vector2(screen.X, bannerHeight));
+
+        DrawRect(rect, new Color(VictoryPanel.R, VictoryPanel.G, VictoryPanel.B, 0.94f * alpha));
+        DrawRect(rect, new Color(VictoryEdge, alpha), filled: false, width: 2.5f);
+        DrawLine(top + new Vector2(0f, 6f), top + new Vector2(screen.X, 6f), new Color(VictoryAccent, 0.52f * alpha), 1.5f);
+        DrawLine(top + new Vector2(0f, bannerHeight - 6f), top + new Vector2(screen.X, bannerHeight - 6f), new Color(VictoryAccent, 0.52f * alpha), 1.5f);
+
+        // 左右两侧凯旋斜纹装饰翼
+        float wing = Mathf.Max(0f, (screen.X - 490f) * 0.5f);
+        Color stripe = new(VictoryEdge.Darkened(0.45f), 0.72f * alpha);
+        for (float i = 20f; i < wing - 14f; i += 14f)
+        {
+            DrawLine(top + new Vector2(i - 9f, 84f), top + new Vector2(i + 9f, 41f), stripe, 5f);
+            DrawLine(top + new Vector2(screen.X - i - 9f, 84f), top + new Vector2(screen.X - i + 9f, 41f), stripe, 5f);
+        }
+
+        // 横幅锁定位后的金色高光扫掠（严格裁切在横幅边框内）
+        if (bt >= 0.16f && bt <= 0.62f)
+        {
+            float sweepU = (bt - 0.16f) / 0.46f;
+            float sweepX = Mathf.Lerp(-80f, screen.X + 80f, sweepU);
+            float sweepAlpha = Mathf.Sin(sweepU * Mathf.Pi) * 0.24f * alpha;
+            float topY = top.Y + 3f;
+            float botY = top.Y + bannerHeight - 3f;
+            Vector2[] sheenQuad =
+            {
+                new(Mathf.Clamp(sweepX - 18f, top.X, top.X + screen.X), botY),
+                new(Mathf.Clamp(sweepX + 26f, top.X, top.X + screen.X), botY),
+                new(Mathf.Clamp(sweepX + 74f, top.X, top.X + screen.X), topY),
+                new(Mathf.Clamp(sweepX + 30f, top.X, top.X + screen.X), topY)
+            };
+            DrawColoredPolygon(sheenQuad, new Color(1f, 0.96f, 0.74f, sweepAlpha));
+        }
+
+        // 凯旋标题排版（与首领入场警报呼应）
+        DrawString(_font, top + Vector2.Down * 30f, "BOSS ELIMINATED — 首领击杀",
+            HorizontalAlignment.Center, screen.X, 17, new Color(VictoryEdge, alpha));
+
+        string headline = $"{DisplayName} · 已击杀";
+        DrawString(_font, top + new Vector2(2f, 75f), headline,
+            HorizontalAlignment.Center, screen.X, 38, new Color(0.05f, 0.03f, 0.02f, 0.90f * alpha));
+        DrawString(_font, top + Vector2.Down * 73f, headline,
+            HorizontalAlignment.Center, screen.X, 38, new Color(PixelUi.TextPrimary, alpha));
+
+        DrawString(_numbers, top + Vector2.Down * 102f, $"{EnglishName} NEUTRALIZED",
+            HorizontalAlignment.Center, screen.X, 15, new Color(VictoryAccent, alpha));
     }
 
     private void DrawHealth(Vector2 screen)
