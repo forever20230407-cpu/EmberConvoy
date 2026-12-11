@@ -1,8 +1,9 @@
 shader_type canvas_item;
 
-// Crisp 1-pixel outer silhouette outline for Sprite-Stacked 2.5D entities.
-// Runs on the transparent EntitySubViewport texture so internal Z-slices never outline each other.
-uniform vec4 outline_color : source_color = vec4(0.065, 0.062, 0.082, 0.96);
+// Refined 1-pixel outer silhouette rim for High-bit Pixel Art Sprite Stacks.
+// Runs at native 1x resolution with restrained translucent dark ink so fine mechanical
+// edges stay crisp without thick black borders swallowing small details.
+uniform vec4 outline_color : source_color = vec4(0.055, 0.058, 0.078, 0.62);
 
 void fragment() {
     vec4 center = texture(TEXTURE, UV);

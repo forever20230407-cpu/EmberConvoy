@@ -39,8 +39,8 @@ void fragment() {
     float dusk_breath = 0.92 + 0.08 * sin(u_time * 0.45);
     vec3 tint = mix(vignette_color, mix(vignette_color, dusk_warm_tint, 0.24), horizon_kiss * dusk_breath);
 
-    // Subtle filmic dither to prevent banding across dark dusk gradients
-    float grain = (hash12(floor(FRAGCOORD.xy * 0.5) + floor(u_time * 12.0)) - 0.5) * 0.014;
+    // Fine 1x native filmic dither to prevent banding without disturbing High-bit pixel crispness
+    float grain = (hash12(floor(FRAGCOORD.xy) + floor(u_time * 10.0)) - 0.5) * 0.009;
     vec3 out_rgb = mix(tint + vec3(grain), vec3(0.0), fade_black);
     float out_alpha = clamp(mix(darkness, 1.0, fade_black), 0.0, 1.0);
 

@@ -5,23 +5,28 @@ using Godot;
 namespace ConvoyArena.Menu;
 
 /// <summary>
-/// 动态主菜单像素世界：负责 2x 像素画布、循环滚动末日公路、Sprite Stacking 车队与路边装饰、
-/// 柔和车灯光照、黄昏斜投影以及克制的沙尘与余烬空气颗粒。
+/// 动态主菜单高精细像素世界（High-bit Pixel Art）：
+/// 逻辑坐标（基准 640×360）与渲染分辨率（原生 PixelScale = 1f -> 1280×720）完全解耦，
+/// 保持原有构图、公路宽度、车队比例与行驶节奏不变，同时以最近邻原生像素呈现精细机械与光影层次。
 /// </summary>
 public partial class MainMenuWorld : Control
 {
-    private const float PixelScale = 2f;
-    private const float RoadSpeed = 30f; // 缓慢克制的末日行军速度（逻辑像素/秒）
-    private const float RoadStripHeight = 256f;
-    private const float SandTileSize = 128f;
+    private const float PixelScale = 1f;            // 原生高精细像素渲染（1280x720 -> 1280x720）
+    private const float LogicalDesignScale = 2f;    // 逻辑坐标系相对于 1280x720 的基准比例（640x360）
+    private const float RoadSpeed = 30f;            // 逻辑像素/秒，速度与原版完全一致
+    private const float LogicalRoadWidth = 160f;    // 公路贴图在逻辑空间中的标准宽度
+    private const float LogicalRoadPeriod = 256f;   // 公路贴图在逻辑空间中的垂直循环周期
+    private const float LogicalSandPeriod = 128f;   // 地表贴图在逻辑空间中的循环周期
     private const float WrapMarginTop = 120f;
     private const float WrapMarginBottom = 120f;
 
     private static readonly Vector2 DuskShadowStep = new(-0.56f, 0.34f);
-    private static readonly Color DuskShadowColor = new(0.03f, 0.032f, 0.048f, 0.16f);
+    private static readonly Color DuskShadowColor = new(0.028f, 0.030f, 0.044f, 0.145f);
     private static readonly Color WorldSandTint = new(0.35f, 0.30f, 0.25f, 1f);
     private static readonly Color WorldRoadTint = new(0.84f, 0.80f, 0.77f, 1f);
-    private static readonly Color DuskEntityTint = new(0.96f, 0.92f, 0.88f, 1f);
+    // 车队作为视觉主体保持清晰结构与微暖暮色受光，路边环境略暗以形成自然主次层次
+    private static readonly Color ConvoyTint = new(0.96f, 0.92f, 0.88f, 1f);
+    private static readonly Color PropTint = new(0.85f, 0.82f, 0.79f, 1f);
 
     private sealed class ConvoySlot
     {
@@ -95,11 +100,13 @@ public partial class MainMenuWorld : Control
     private readonly List<RoadsideProp> _props = new(32);
     private readonly List<RoadsideProp> _poles = new(4);
     private readonly List<RoadsideProp> _drawPropsBuffer = new(32);
-    private readonly DustParticle[] _tireDust = new DustParticle[34];
-    private readonly DustParticle[] _airParticles = new DustParticle[48];
+    private readonly DustParticle[] _tireDust = new DustParticle[38];
+    private readonly DustParticle[] _airParticles = new DustParticle[52];
     private readonly Random _rng = new(20261211);
 
-    private Vector2I _logicalSize = new(640, 360);
+    private Vector2 _logicalSize = new(640f, 360f);
+    private Vector2I _renderSize = new(1280, 720);
+    private float _renderScale = LogicalDesignScale / PixelScale; // PixelScale=1 -> 2.0 渲染像素/逻辑单位
     private float _elapsed;
     private float _scrollDist;
     private float _tireDustSpawnTimer;
@@ -145,17 +152,20 @@ public partial class MainMenuWorld : Control
         _stacks = SpriteStackAsset.LoadManifest(
             "res://Assets/Sprites/Menu/menu_stacks_manifest.json",
             "res://Assets/Sprites/Menu");
-        _sandTile = SpriteStackAsset.LoadTexture("res://Assets/Sprites/Ground/outer_sand_tile.png");
+
+        // 优先加载高精细荒土地表，若不存在则无缝回退至现有 outer_sand_tile.png
+        _sandTile = SpriteStackAsset.LoadTexture("res://Assets/Sprites/Menu/menu_wasteland_sand_hi.png")
+            ?? SpriteStackAsset.LoadTexture("res://Assets/Sprites/Ground/outer_sand_tile.png");
         _highwayStrip = SpriteStackAsset.LoadTexture("res://Assets/Sprites/Menu/menu_highway_strip.png");
     }
 
     private void BuildViewportHierarchy()
     {
-        // 1. 逻辑像素主世界视口（640x360 -> 2x 最近邻放大，杜绝任何像素混叠）
+        // 1. 原生高精细像素世界视口（1280x720，严格保持最近邻采样）
         _worldViewport = new SubViewport
         {
             Name = "MenuWorldViewport",
-            Size = _logicalSize,
+            Size = _renderSize,
             TransparentBg = false,
             RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
             CanvasItemDefaultTextureFilter = Viewport.DefaultCanvasItemTextureFilter.Nearest,
@@ -164,7 +174,6 @@ public partial class MainMenuWorld : Control
         };
         AddChild(_worldViewport);
 
-        // 1a. 地面、公路、斜投影与地面车灯光照层
         _groundCanvas = new GroundCanvasNode
         {
             Name = "GroundCanvas",
@@ -175,11 +184,11 @@ public partial class MainMenuWorld : Control
         };
         _worldViewport.AddChild(_groundCanvas);
 
-        // 2. 透明实体视口（专用于 Sprite Stacking，叠加统一 1px 外轮廓描边，内部切片不互相描边）
+        // 2. 透明实体视口（专用于 Sprite Stacking，叠加细腻的 1px 原生外轮廓描边）
         _entityViewport = new SubViewport
         {
             Name = "MenuEntityViewport",
-            Size = _logicalSize,
+            Size = _renderSize,
             TransparentBg = true,
             RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
             CanvasItemDefaultTextureFilter = Viewport.DefaultCanvasItemTextureFilter.Nearest
@@ -200,7 +209,7 @@ public partial class MainMenuWorld : Control
             Name = "EntityDisplay",
             Texture = _entityViewport.GetTexture(),
             Position = Vector2.Zero,
-            Size = _logicalSize,
+            Size = _renderSize,
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.Scale,
             TextureFilter = TextureFilterEnum.Nearest,
@@ -212,12 +221,11 @@ public partial class MainMenuWorld : Control
         if (outlineShader != null)
         {
             var mat = new ShaderMaterial { Shader = outlineShader };
-            mat.SetShaderParameter("outline_color", new Color(0.055f, 0.052f, 0.072f, 0.96f));
+            mat.SetShaderParameter("outline_color", new Color(0.055f, 0.058f, 0.078f, 0.60f));
             _entityDisplay.Material = mat;
         }
         _worldViewport.AddChild(_entityDisplay);
 
-        // 1c. 空气沙尘、余烬颗粒与柔和车灯光束空气雾层
         _atmosphereCanvas = new AtmosphereCanvasNode
         {
             Name = "AtmosphereCanvas",
@@ -227,7 +235,6 @@ public partial class MainMenuWorld : Control
         };
         _worldViewport.AddChild(_atmosphereCanvas);
 
-        // 3. 铺满全屏的 2x 像素输出画布
         _worldDisplay = new TextureRect
         {
             Name = "WorldDisplay",
@@ -249,25 +256,29 @@ public partial class MainMenuWorld : Control
 
     private void SyncViewportSize()
     {
-        Vector2 size = GetViewportRect().Size;
-        if (size.X < 64f || size.Y < 64f)
+        Vector2 vpSize = GetViewportRect().Size;
+        if (vpSize.X < 64f || vpSize.Y < 64f)
         {
-            size = new Vector2(1280f, 720f);
+            vpSize = new Vector2(1280f, 720f);
         }
 
-        var next = new Vector2I(
-            Mathf.Max(320, Mathf.CeilToInt(size.X / PixelScale)),
-            Mathf.Max(180, Mathf.CeilToInt(size.Y / PixelScale)));
+        // 逻辑尺寸始终按 640x360 比例基准解耦；渲染尺寸按 PixelScale (1.0 -> 原生 1280x720) 精确映射
+        var nextRender = new Vector2I(
+            Mathf.Max(320, Mathf.CeilToInt(vpSize.X / PixelScale)),
+            Mathf.Max(180, Mathf.CeilToInt(vpSize.Y / PixelScale)));
 
-        if (next == _logicalSize && _worldViewport.Size == next)
+        _renderScale = LogicalDesignScale / PixelScale;
+        _logicalSize = new Vector2(nextRender.X / _renderScale, nextRender.Y / _renderScale);
+
+        if (nextRender == _renderSize && _worldViewport.Size == nextRender)
         {
             return;
         }
 
-        _logicalSize = next;
-        _worldViewport.Size = _logicalSize;
-        _entityViewport.Size = _logicalSize;
-        _entityDisplay.Size = _logicalSize;
+        _renderSize = nextRender;
+        _worldViewport.Size = _renderSize;
+        _entityViewport.Size = _renderSize;
+        _entityDisplay.Size = _renderSize;
     }
 
     private void InitializeConvoy()
@@ -289,7 +300,7 @@ public partial class MainMenuWorld : Control
             BaseOffsetY = 60f,
             FrontHitchDist = 27.5f,
             RearHitchDist = 25.5f,
-            SwayAmp = 2.4f,
+            SwayAmp = 1.2f,
             SwayPhase = -0.85f,
             SwaySecondaryPhase = 1.9f
         });
@@ -299,7 +310,7 @@ public partial class MainMenuWorld : Control
             BaseOffsetY = 113f,
             FrontHitchDist = 27.5f,
             RearHitchDist = 25.5f,
-            SwayAmp = 3.6f,
+            SwayAmp = 1.8f,
             SwayPhase = -1.70f,
             SwaySecondaryPhase = 3.1f
         });
@@ -309,7 +320,7 @@ public partial class MainMenuWorld : Control
             BaseOffsetY = 166f,
             FrontHitchDist = 27.5f,
             RearHitchDist = 25.5f,
-            SwayAmp = 4.9f,
+            SwayAmp = 2.45f,
             SwayPhase = -2.55f,
             SwaySecondaryPhase = 4.4f
         });
@@ -322,7 +333,6 @@ public partial class MainMenuWorld : Control
         float roadX = RoadCenterX;
         float leadY = LeadBaseY;
 
-        // 领航铁皮越野车：保持相对固定位置，仅有极轻微的路面起伏与缓慢偏移
         ConvoySlot lead = _convoy[0];
         float leadDriftX = Mathf.Sin(_elapsed * 0.34f) * lead.SwayAmp
             + Mathf.Sin(_elapsed * 0.79f + lead.SwaySecondaryPhase) * 0.45f;
@@ -332,7 +342,6 @@ public partial class MainMenuWorld : Control
         lead.Angle = Mathf.Clamp(leadVelX * 0.014f, -0.022f, 0.022f);
         lead.BounceZ = Mathf.Max(0f, Mathf.Sin(_elapsed * 7.2f) * 0.24f + Mathf.Sin(_elapsed * 13.7f) * 0.14f);
 
-        // 三节装载物资的板车：自然、柔和、带相位延迟的摆动与牵引朝向
         for (int i = 1; i < _convoy.Count; i++)
         {
             ConvoySlot prev = _convoy[i - 1];
@@ -348,7 +357,6 @@ public partial class MainMenuWorld : Control
             float clampedDx = Mathf.Clamp(dx, -hitchToCenter * 0.32f, hitchToCenter * 0.32f);
             float dy = Mathf.Sqrt(Mathf.Max(64f, hitchToCenter * hitchToCenter - clampedDx * clampedDx));
 
-            // 挂车中心位于前车挂钩后方精确牵引距离处，前挂钩始终咬合前车尾钩，产生自然轻微摆动
             Vector2 center = new(prevRearHitch.X + clampedDx, prevRearHitch.Y + dy);
             float yaw = Mathf.Atan2(prevRearHitch.X - center.X, center.Y - prevRearHitch.Y);
 
@@ -379,7 +387,6 @@ public partial class MainMenuWorld : Control
 
         float span = LoopSpan;
 
-        // 1. 右侧公路沿线规则排布的倾斜电线杆（配合暗色垂弧电线）
         const int poleCount = 3;
         float poleGap = span / poleCount;
         for (int i = 0; i < poleCount; i++)
@@ -399,7 +406,6 @@ public partial class MainMenuWorld : Control
             _props.Add(pole);
         }
 
-        // 2. 公路右侧大型/中型装饰（枯树、废弃车辆、破损路牌、路障）
         const int rightMajorCount = 7;
         for (int i = 0; i < rightMajorCount; i++)
         {
@@ -413,7 +419,6 @@ public partial class MainMenuWorld : Control
             _props.Add(prop);
         }
 
-        // 3. 公路左侧边缘稀疏装饰（自然渐隐入左侧暗色负空间）
         const int leftMajorCount = 5;
         for (int i = 0; i < leftMajorCount; i++)
         {
@@ -427,11 +432,10 @@ public partial class MainMenuWorld : Control
             _props.Add(prop);
         }
 
-        // 4. 公路两侧低矮碎石与荒草点缀
         const int scatterCount = 14;
         for (int i = 0; i < scatterCount; i++)
         {
-            bool rightSide = i % 3 != 0; // 右侧更丰富，左侧留白克制
+            bool rightSide = i % 3 != 0;
             var prop = new RoadsideProp
             {
                 Y = -WrapMarginTop + NextRange(0f, span),
@@ -523,7 +527,6 @@ public partial class MainMenuWorld : Control
                 continue;
             }
 
-            // 简单循环复用：越过屏幕底端后在顶端重新随机形态并避开大型物体重叠
             for (int attempt = 0; attempt < 5; attempt++)
             {
                 if (prop.IsLarge)
@@ -573,7 +576,7 @@ public partial class MainMenuWorld : Control
 
         for (int i = 0; i < _airParticles.Length; i++)
         {
-            bool ember = i < 9;
+            bool ember = i < 10;
             _airParticles[i] = SpawnAirParticle(ember, randomAcrossScreen: true);
         }
     }
@@ -582,7 +585,6 @@ public partial class MainMenuWorld : Control
     {
         if (isEmber && _convoy.Count >= 4)
         {
-            // 少量微弱余烬从尾车火盆缓慢飘散
             Vector2 brazierOrigin = _convoy[3].Position + new Vector2(NextRange(-4f, 4f), 14f);
             return new DustParticle
             {
@@ -592,14 +594,13 @@ public partial class MainMenuWorld : Control
                 Vel = new Vector2(NextRange(-12f, -4f), NextRange(10f, 24f)),
                 Age = randomAcrossScreen ? NextRange(0f, 3.2f) : 0f,
                 Lifetime = NextRange(2.8f, 5.2f),
-                Size = NextRange(1.0f, 1.8f),
-                BaseColor = new Color(0.86f, 0.45f, 0.18f, NextRange(0.32f, 0.58f)),
+                Size = NextRange(0.75f, 1.35f),
+                BaseColor = new Color(0.88f, 0.46f, 0.18f, NextRange(0.34f, 0.60f)),
                 IsEmber = true,
                 IsTireDust = false
             };
         }
 
-        // 黄昏空气中的微尘颗粒：缓慢斜向飘过公路与荒原
         return new DustParticle
         {
             Pos = randomAcrossScreen
@@ -608,8 +609,8 @@ public partial class MainMenuWorld : Control
             Vel = new Vector2(NextRange(-14f, -5f), NextRange(14f, 26f)),
             Age = randomAcrossScreen ? NextRange(0f, 4f) : 0f,
             Lifetime = NextRange(3.5f, 6.8f),
-            Size = NextRange(1.0f, 1.7f),
-            BaseColor = new Color(0.64f, 0.60f, 0.54f, NextRange(0.11f, 0.24f)),
+            Size = NextRange(0.65f, 1.20f),
+            BaseColor = new Color(0.66f, 0.61f, 0.55f, NextRange(0.11f, 0.24f)),
             IsEmber = false,
             IsTireDust = false
         };
@@ -617,11 +618,10 @@ public partial class MainMenuWorld : Control
 
     private void UpdateParticles(float dt)
     {
-        // 1. 少量缓慢的车轮沙尘
         _tireDustSpawnTimer -= dt;
         if (_tireDustSpawnTimer <= 0f && _convoy.Count >= 4)
         {
-            _tireDustSpawnTimer = NextRange(0.11f, 0.18f);
+            _tireDustSpawnTimer = NextRange(0.10f, 0.16f);
             int unitIdx = _rng.NextDouble() < 0.42 ? 0 : _rng.Next(1, _convoy.Count);
             ConvoySlot slot = _convoy[unitIdx];
             float sideSign = _rng.NextDouble() < 0.5 ? -1f : 1f;
@@ -642,8 +642,8 @@ public partial class MainMenuWorld : Control
                         Vel = new Vector2(NextRange(-6.5f, -1.5f) + sideSign * 1.4f, RoadSpeed * NextRange(0.76f, 0.94f)),
                         Age = 0f,
                         Lifetime = NextRange(1.2f, 2.2f),
-                        Size = NextRange(2.0f, 3.6f),
-                        BaseColor = new Color(0.36f, 0.31f, 0.27f, NextRange(0.14f, 0.22f)),
+                        Size = NextRange(1.6f, 2.8f),
+                        BaseColor = new Color(0.36f, 0.31f, 0.27f, NextRange(0.13f, 0.20f)),
                         IsEmber = false,
                         IsTireDust = true
                     };
@@ -661,10 +661,9 @@ public partial class MainMenuWorld : Control
 
             _tireDust[i].Age += dt;
             _tireDust[i].Pos += _tireDust[i].Vel * dt;
-            _tireDust[i].Size += dt * 2.2f;
+            _tireDust[i].Size += dt * 1.9f;
         }
 
-        // 2. 缓慢飘浮的空气沙尘与微弱余烬
         for (int i = 0; i < _airParticles.Length; i++)
         {
             _airParticles[i].Age += dt;
@@ -682,69 +681,81 @@ public partial class MainMenuWorld : Control
 
     private void DrawGroundAndLighting(Node2D canvas)
     {
-        float w = _logicalSize.X;
-        float h = _logicalSize.Y;
+        float s = _renderScale;
+        float rw = _renderSize.X;
+        float rh = _renderSize.Y;
         float roadX = RoadCenterX;
 
-        // 1. 黄昏荒原沙土地表（复用现有 outer_sand_tile.png，循环滚动）
+        // 1. 黄昏荒原沙土地表（自动匹配高精细贴图或回退贴图，保持逻辑滚动速率一致）
         if (_sandTile != null)
         {
-            float sandOffsetY = Mathf.PosMod(_scrollDist, SandTileSize);
+            float tileScreenSize = LogicalSandPeriod * s;
+            float sandOffsetPx = Mathf.PosMod(_scrollDist * s, tileScreenSize);
+            int texW = _sandTile.GetWidth();
+            float tileScale = tileScreenSize / Mathf.Max(1f, texW);
+
+            canvas.DrawSetTransform(new Vector2(0f, sandOffsetPx - tileScreenSize), 0f, new Vector2(tileScale, tileScale));
             canvas.DrawTextureRect(
                 _sandTile,
-                new Rect2(0f, sandOffsetY - SandTileSize, w, h + SandTileSize * 2f),
+                new Rect2(0f, 0f, rw / tileScale, (rh + tileScreenSize * 2f) / tileScale),
                 tile: true,
                 modulate: WorldSandTint);
+            canvas.DrawSetTransform(Vector2.Zero, 0f, Vector2.One);
         }
         else
         {
-            canvas.DrawRect(new Rect2(0f, 0f, w, h), new Color(0.12f, 0.10f, 0.09f, 1f));
+            canvas.DrawRect(new Rect2(0f, 0f, rw, rh), new Color(0.12f, 0.10f, 0.09f, 1f));
         }
 
-        // 2. 破旧末日沥青公路循环滚动
+        // 2. 破旧末日沥青公路循环滚动（自动适配 160x256 或高精度 320x512 贴图）
         if (_highwayStrip != null)
         {
-            float roadOffsetY = Mathf.PosMod(_scrollDist, RoadStripHeight);
-            float stripW = _highwayStrip.GetWidth();
-            float stripX = Mathf.Round(roadX - stripW * 0.5f);
+            float stripScreenW = LogicalRoadWidth * s;
+            float stripScreenH = LogicalRoadPeriod * s;
+            float roadOffsetPx = Mathf.PosMod(_scrollDist * s, stripScreenH);
+            float stripX = Mathf.Round(roadX * s - stripScreenW * 0.5f);
 
-            for (float y = roadOffsetY - RoadStripHeight; y < h + RoadStripHeight; y += RoadStripHeight)
+            for (float y = roadOffsetPx - stripScreenH; y < rh + stripScreenH; y += stripScreenH)
             {
-                canvas.DrawTexture(_highwayStrip, new Vector2(stripX, Mathf.Floor(y)), WorldRoadTint);
+                canvas.DrawTextureRect(
+                    _highwayStrip,
+                    new Rect2(stripX, Mathf.Floor(y), stripScreenW, stripScreenH),
+                    tile: false,
+                    modulate: WorldRoadTint);
             }
         }
 
         // 3. 车队碾过留下的极淡沙尘胎痕
-        DrawSubtleTireTracks(canvas);
+        DrawSubtleTireTracks(canvas, s);
 
         // 4. 所有路边物体与车队的黄昏长斜投影
-        DrawAllShadows(canvas, roadX);
+        DrawAllShadows(canvas, roadX, s);
 
         // 5. 领航车前大灯在公路表面的柔和暖色照明 + 尾车余烬/尾灯地面微弱映光
-        DrawGroundHeadlightsAndEmberSpill(canvas);
+        DrawGroundHeadlightsAndEmberSpill(canvas, s);
 
-        // 6. 刚性工业拖车连接杆（位于车体底部，与轻微摆动的挂车咬合）
-        DrawConvoyHitches(canvas);
+        // 6. 刚性工业拖车连接杆
+        DrawConvoyHitches(canvas, s);
     }
 
-    private void DrawSubtleTireTracks(Node2D canvas)
+    private void DrawSubtleTireTracks(Node2D canvas, float s)
     {
         if (_convoy.Count < 4)
         {
             return;
         }
 
-        var trackColor = new Color(0.05f, 0.048f, 0.055f, 0.22f);
+        var trackColor = new Color(0.05f, 0.048f, 0.055f, 0.20f);
         ConvoySlot tail = _convoy[3];
         for (int side = -1; side <= 1; side += 2)
         {
-            float sx = tail.Position.X + side * 11.5f;
-            float sy = tail.Position.Y + 12f;
-            canvas.DrawLine(new Vector2(sx, sy), new Vector2(sx, _logicalSize.Y + 6f), trackColor, 3.0f);
+            float sx = (tail.Position.X + side * 11.5f) * s;
+            float sy = (tail.Position.Y + 12f) * s;
+            canvas.DrawLine(new Vector2(sx, sy), new Vector2(sx, _renderSize.Y + 10f), trackColor, 2.8f * s);
         }
     }
 
-    private void DrawAllShadows(Node2D canvas, float roadX)
+    private void DrawAllShadows(Node2D canvas, float roadX, float s)
     {
         for (int i = 0; i < _props.Count; i++)
         {
@@ -760,7 +771,7 @@ public partial class MainMenuWorld : Control
                 continue;
             }
 
-            asset.DrawShadow(canvas, worldPos, prop.Angle, DuskShadowColor, DuskShadowStep, prop.Scale);
+            asset.DrawShadow(canvas, worldPos, prop.Angle, DuskShadowColor, DuskShadowStep, prop.Scale, s);
         }
 
         for (int i = 0; i < _convoy.Count; i++)
@@ -771,11 +782,11 @@ public partial class MainMenuWorld : Control
                 continue;
             }
 
-            asset.DrawShadow(canvas, slot.Position + new Vector2(-1.5f, 2f), slot.Angle, DuskShadowColor, DuskShadowStep * 0.88f, 1f);
+            asset.DrawShadow(canvas, slot.Position + new Vector2(-1.5f, 2f), slot.Angle, DuskShadowColor, DuskShadowStep * 0.88f, 1f, s);
         }
     }
 
-    private void DrawGroundHeadlightsAndEmberSpill(Node2D canvas)
+    private void DrawGroundHeadlightsAndEmberSpill(Node2D canvas, float s)
     {
         if (_convoy.Count == 0)
         {
@@ -787,19 +798,16 @@ public partial class MainMenuWorld : Control
         Vector2 right = new(Mathf.Cos(lead.Angle), Mathf.Sin(lead.Angle));
         float flicker = 0.96f + 0.04f * Mathf.Sin(_elapsed * 5.3f) * Mathf.Cos(_elapsed * 2.1f);
 
-        // 双前大灯柔和暖黄卤素照明（多层低饱和渐弱光锥，克制不过曝）
         for (int side = -1; side <= 1; side += 2)
         {
-            Vector2 lampPos = lead.Position + forward * 29.5f + right * (side * 9.0f);
-            DrawSoftBeamCone(canvas, lampPos, forward, right, 134f, 4.5f, 36f, new Color(0.84f, 0.65f, 0.40f, 0.075f * flicker));
-            DrawSoftBeamCone(canvas, lampPos, forward, right, 96f, 3.2f, 23f, new Color(0.90f, 0.72f, 0.46f, 0.095f * flicker));
-            DrawSoftBeamCone(canvas, lampPos, forward, right, 46f, 2.4f, 11.5f, new Color(0.95f, 0.80f, 0.56f, 0.115f * flicker));
+            Vector2 lampPos = (lead.Position + forward * 29.5f + right * (side * 9.0f)) * s;
+            DrawSoftBeamCone(canvas, lampPos, forward, right, 134f * s, 4.5f * s, 36f * s, new Color(0.84f, 0.65f, 0.40f, 0.075f * flicker));
+            DrawSoftBeamCone(canvas, lampPos, forward, right, 96f * s, 3.2f * s, 23f * s, new Color(0.90f, 0.72f, 0.46f, 0.095f * flicker));
+            DrawSoftBeamCone(canvas, lampPos, forward, right, 46f * s, 2.4f * s, 11.5f * s, new Color(0.95f, 0.80f, 0.56f, 0.115f * flicker));
 
-            // 车头近地面的一点点暖色散射
-            canvas.DrawCircle(lampPos + forward * 5f, 9f, new Color(0.92f, 0.72f, 0.44f, 0.10f * flicker));
+            canvas.DrawCircle(lampPos + forward * (5f * s), 9f * s, new Color(0.92f, 0.72f, 0.44f, 0.10f * flicker));
         }
 
-        // 各节车辆尾灯在暗色沥青上的极克制微红倒影
         var tailGlow = new Color(0.68f, 0.18f, 0.10f, 0.085f);
         for (int i = 0; i < _convoy.Count; i++)
         {
@@ -809,20 +817,19 @@ public partial class MainMenuWorld : Control
             float rearDist = i == 0 ? 30f : 24f;
             for (int side = -1; side <= 1; side += 2)
             {
-                Vector2 tPos = slot.Position + back * rearDist + r * (side * 8.5f);
-                canvas.DrawCircle(tPos + back * 3f, 5.5f, tailGlow);
+                Vector2 tPos = (slot.Position + back * rearDist + r * (side * 8.5f)) * s;
+                canvas.DrawCircle(tPos + back * (3f * s), 5.5f * s, tailGlow);
             }
         }
 
-        // 第三节板车尾部火盆的微弱呼吸余烬映光（“文明最后的火种”）
         if (_convoy.Count >= 4)
         {
             ConvoySlot last = _convoy[3];
             Vector2 back = new(-Mathf.Sin(last.Angle), Mathf.Cos(last.Angle));
-            Vector2 brazierGround = last.Position + back * 18f;
+            Vector2 brazierGround = (last.Position + back * 18f) * s;
             float emberPulse = 0.88f + 0.12f * Mathf.Sin(_elapsed * 2.6f) + 0.05f * Mathf.Sin(_elapsed * 6.9f);
-            canvas.DrawCircle(brazierGround, 26f, new Color(0.78f, 0.34f, 0.12f, 0.075f * emberPulse));
-            canvas.DrawCircle(brazierGround, 14f, new Color(0.90f, 0.44f, 0.16f, 0.11f * emberPulse));
+            canvas.DrawCircle(brazierGround, 26f * s, new Color(0.78f, 0.34f, 0.12f, 0.075f * emberPulse));
+            canvas.DrawCircle(brazierGround, 14f * s, new Color(0.90f, 0.44f, 0.16f, 0.11f * emberPulse));
         }
     }
 
@@ -854,27 +861,28 @@ public partial class MainMenuWorld : Control
         canvas.DrawPolygon(pts, cols);
     }
 
-    private void DrawConvoyHitches(Node2D canvas)
+    private void DrawConvoyHitches(Node2D canvas, float s)
     {
         var darkIron = new Color(0.07f, 0.07f, 0.085f, 0.96f);
-        var rustSteel = new Color(0.24f, 0.20f, 0.18f, 0.94f);
+        var rustSteel = new Color(0.28f, 0.24f, 0.21f, 0.94f);
+        var boltHighlight = new Color(0.46f, 0.45f, 0.44f, 0.90f);
 
         for (int i = 1; i < _convoy.Count; i++)
         {
-            Vector2 rear = GetRearHitchPoint(_convoy[i - 1]) + new Vector2(0f, -4.5f);
-            Vector2 front = GetFrontHitchPoint(_convoy[i]) + new Vector2(0f, -4.5f);
-            canvas.DrawLine(rear, front, darkIron, 3.0f);
-            canvas.DrawLine(rear, front, rustSteel, 1.2f);
-            canvas.DrawCircle(rear, 2.0f, darkIron);
-            canvas.DrawCircle(rear, 1.0f, rustSteel);
+            Vector2 rear = (GetRearHitchPoint(_convoy[i - 1]) + new Vector2(0f, -4.5f)) * s;
+            Vector2 front = (GetFrontHitchPoint(_convoy[i]) + new Vector2(0f, -4.5f)) * s;
+            canvas.DrawLine(rear, front, darkIron, 2.8f * s);
+            canvas.DrawLine(rear, front, rustSteel, 1.3f * s);
+            canvas.DrawCircle(rear, 1.9f * s, darkIron);
+            canvas.DrawCircle(rear, 0.95f * s, boltHighlight);
         }
     }
 
     private void DrawStackedEntities(Node2D canvas)
     {
         float roadX = RoadCenterX;
+        float s = _renderScale;
 
-        // 将车队与路边装饰统一按底部 Y 坐标深度排序绘制
         _drawPropsBuffer.Clear();
         for (int i = 0; i < _props.Count; i++)
         {
@@ -899,17 +907,16 @@ public partial class MainMenuWorld : Control
                 RoadsideProp prop = _drawPropsBuffer[propIdx++];
                 if (_stacks.TryGetValue(prop.AssetKey, out SpriteStackAsset? asset))
                 {
-                    // 靠近左侧暗色负空间的装饰自然压暗，避免色调偏蓝
                     float worldX = roadX + prop.RelX;
                     float leftFade = Mathf.Clamp((worldX - 180f) / 140f, 0.48f, 1.0f);
-                    float propDim = prop.AssetKey == "prop_barricade" ? 0.76f : 1.0f;
+                    float propDim = prop.AssetKey == "prop_barricade" ? 0.78f : 1.0f;
                     float m = leftFade * propDim;
                     Color tint = new(
-                        DuskEntityTint.R * m,
-                        DuskEntityTint.G * m,
-                        DuskEntityTint.B * Mathf.Min(1f, m * 1.05f),
+                        PropTint.R * m,
+                        PropTint.G * m,
+                        PropTint.B * Mathf.Min(1f, m * 1.05f),
                         1f);
-                    asset.DrawStack(canvas, new Vector2(worldX, prop.Y), prop.Angle, tint, prop.Scale);
+                    asset.DrawStack(canvas, new Vector2(worldX, prop.Y), prop.Angle, tint, prop.Scale, 0f, s);
                 }
             }
             else
@@ -917,23 +924,21 @@ public partial class MainMenuWorld : Control
                 ConvoySlot slot = _convoy[convoyIdx++];
                 if (_stacks.TryGetValue(slot.AssetKey, out SpriteStackAsset? asset))
                 {
-                    asset.DrawStack(canvas, slot.Position, slot.Angle, DuskEntityTint, 1f, slot.BounceZ);
+                    asset.DrawStack(canvas, slot.Position, slot.Angle, ConvoyTint, 1f, slot.BounceZ, s);
                 }
             }
         }
 
-        // 在相邻电线杆顶部之间绘制细微垂弧暗色电线，强化末日荒凉公路纵深感
-        DrawUtilityPoleCables(canvas, roadX);
+        DrawUtilityPoleCables(canvas, roadX, s);
     }
 
-    private void DrawUtilityPoleCables(Node2D canvas, float roadX)
+    private void DrawUtilityPoleCables(Node2D canvas, float roadX, float s)
     {
         if (_poles.Count < 2)
         {
             return;
         }
 
-        // 按 Y 排序找到相邻电线杆
         Span<int> order = stackalloc int[_poles.Count];
         for (int i = 0; i < _poles.Count; i++) order[i] = i;
         for (int i = 0; i < order.Length - 1; i++)
@@ -947,7 +952,7 @@ public partial class MainMenuWorld : Control
             }
         }
 
-        var cableColor = new Color(0.09f, 0.095f, 0.12f, 0.68f);
+        var cableColor = new Color(0.085f, 0.092f, 0.115f, 0.66f);
         float topHeightOffset = 23f;
 
         for (int idx = 0; idx < order.Length - 1; idx++)
@@ -961,18 +966,18 @@ public partial class MainMenuWorld : Control
 
             for (int wire = -1; wire <= 1; wire += 2)
             {
-                Vector2 p0 = new(roadX + a.RelX + 1.5f + wire * 8.5f, a.Y - topHeightOffset);
-                Vector2 p1 = new(roadX + b.RelX + 1.5f + wire * 8.5f, b.Y - topHeightOffset);
-                Vector2 mid = (p0 + p1) * 0.5f + new Vector2(-3.0f, 4.5f);
+                Vector2 p0 = new Vector2(roadX + a.RelX + 1.5f + wire * 8.5f, a.Y - topHeightOffset) * s;
+                Vector2 p1 = new Vector2(roadX + b.RelX + 1.5f + wire * 8.5f, b.Y - topHeightOffset) * s;
+                Vector2 mid = (p0 + p1) * 0.5f + new Vector2(-3.0f, 4.5f) * s;
 
-                const int segs = 6;
+                const int segs = 10;
                 Vector2 prev = p0;
-                for (int s = 1; s <= segs; s++)
+                for (int step = 1; step <= segs; step++)
                 {
-                    float t = s / (float)segs;
+                    float t = step / (float)segs;
                     float inv = 1f - t;
                     Vector2 cur = inv * inv * p0 + 2f * inv * t * mid + t * t * p1;
-                    canvas.DrawLine(prev, cur, cableColor, 1.0f);
+                    canvas.DrawLine(prev, cur, cableColor, 1.25f);
                     prev = cur;
                 }
             }
@@ -981,7 +986,9 @@ public partial class MainMenuWorld : Control
 
     private void DrawAtmosphereAndParticles(Node2D canvas)
     {
-        // 1. 车轮后方的淡沙尘像素团
+        float s = _renderScale;
+
+        // 1. 细腻克制的车轮沙尘颗粒（原生像素尺寸，避免粗大色块）
         for (int i = 0; i < _tireDust.Length; i++)
         {
             ref readonly DustParticle p = ref _tireDust[i];
@@ -993,11 +1000,12 @@ public partial class MainMenuWorld : Control
             float t = p.Age / p.Lifetime;
             float fade = Mathf.Sin(t * Mathf.Pi);
             Color c = new(p.BaseColor.R, p.BaseColor.G, p.BaseColor.B, p.BaseColor.A * fade);
-            float sz = Mathf.Round(p.Size);
-            canvas.DrawRect(new Rect2(Mathf.Round(p.Pos.X - sz * 0.5f), Mathf.Round(p.Pos.Y - sz * 0.5f), sz, sz), c);
+            float sz = Mathf.Round(p.Size * s);
+            Vector2 sp = p.Pos * s;
+            canvas.DrawRect(new Rect2(Mathf.Round(sp.X - sz * 0.5f), Mathf.Round(sp.Y - sz * 0.5f), sz, sz), c);
         }
 
-        // 2. 极轻柔的空气车灯光雾（增强暮色灰尘质感，不过曝）
+        // 2. 极轻柔的空气车灯光雾
         Vector2 leadHeadCenter = Vector2.Zero;
         if (_convoy.Count > 0)
         {
@@ -1008,30 +1016,29 @@ public partial class MainMenuWorld : Control
 
             for (int side = -1; side <= 1; side += 2)
             {
-                Vector2 lampAir = lead.Position + fwd * 29f + right * (side * 9.0f) + new Vector2(0f, -9f);
-                DrawSoftBeamCone(canvas, lampAir, fwd, right, 118f, 3.0f, 29f, new Color(0.88f, 0.70f, 0.45f, 0.048f));
+                Vector2 lampAir = (lead.Position + fwd * 29f + right * (side * 9.0f) + new Vector2(0f, -9f)) * s;
+                DrawSoftBeamCone(canvas, lampAir, fwd, right, 118f * s, 3.0f * s, 29f * s, new Color(0.88f, 0.70f, 0.45f, 0.048f));
             }
         }
 
-        // 3. 尾车余烬火盆的微弱暖雾（克制光晕）
+        // 3. 尾车余烬火盆的微弱暖雾
         if (_convoy.Count >= 4)
         {
             ConvoySlot last = _convoy[3];
             Vector2 back = new(-Mathf.Sin(last.Angle), Mathf.Cos(last.Angle));
-            Vector2 brazierTop = last.Position + back * 18.5f + new Vector2(0f, -11.5f);
+            Vector2 brazierTop = (last.Position + back * 18.5f + new Vector2(0f, -11.5f)) * s;
             float pulse = 0.86f + 0.14f * Mathf.Sin(_elapsed * 2.8f);
-            canvas.DrawCircle(brazierTop, 11f, new Color(0.92f, 0.44f, 0.14f, 0.07f * pulse));
-            canvas.DrawCircle(brazierTop, 5f, new Color(0.98f, 0.60f, 0.24f, 0.11f * pulse));
+            canvas.DrawCircle(brazierTop, 11f * s, new Color(0.92f, 0.44f, 0.14f, 0.072f * pulse));
+            canvas.DrawCircle(brazierTop, 5f * s, new Color(0.98f, 0.60f, 0.24f, 0.115f * pulse));
         }
 
-        // 4. 缓慢飘动的空气灰尘与余烬火星
+        // 4. 细腻漂浮的空气微尘与余烬火星（1~2px 原生清晰像素点）
         for (int i = 0; i < _airParticles.Length; i++)
         {
             ref readonly DustParticle p = ref _airParticles[i];
             float t = Mathf.Clamp(p.Age / p.Lifetime, 0f, 1f);
             float fade = Mathf.Sin(t * Mathf.Pi);
 
-            // 飘经大灯光束区域时微弱提亮
             float beamBoost = 0f;
             if (!p.IsEmber && leadHeadCenter != Vector2.Zero)
             {
@@ -1047,8 +1054,9 @@ public partial class MainMenuWorld : Control
                     Mathf.Lerp(p.BaseColor.B, 0.56f, beamBoost),
                     (p.BaseColor.A + beamBoost * 0.55f) * fade);
 
-            float sz = p.Size >= 1.45f ? 2f : 1f;
-            canvas.DrawRect(new Rect2(Mathf.Round(p.Pos.X), Mathf.Round(p.Pos.Y), sz, sz), col);
+            float sz = p.Size >= 1.05f ? 2f : 1f;
+            Vector2 sp = p.Pos * s;
+            canvas.DrawRect(new Rect2(Mathf.Round(sp.X), Mathf.Round(sp.Y), sz, sz), col);
         }
     }
 
