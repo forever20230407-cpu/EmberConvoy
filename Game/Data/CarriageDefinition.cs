@@ -21,7 +21,9 @@ public enum WeaponPattern
     PlasmaOverload,
     MedicBeam,
     BurnBeam,
-    PrismChain
+    PrismChain,
+    CinderDrum,
+    InductionCoil
 }
 
 /// <summary>
@@ -459,6 +461,45 @@ public static class PartCatalog
             RotatesIndependently = true
         },
 
+        new MountModuleDef
+        {
+            Id = "mod_cinder",
+            Category = ModuleCategory.Weapon,
+            DisplayName = "熔渣绞盘",
+            Summary = "沿本厢轨迹铺下熔渣，敌人靠近引爆，留存 3 秒。尾厢伤害 +60%",
+            AccentColor = new Color("ff9f58"),
+            VisualTurretAssetKey = "car_cinder",
+            BaseBuyCost = 24,
+            Weight = 2,
+            PowerDelta = -1,
+            BonusHp = 30f,
+            HasWeapon = true,
+            Weapon = WeaponPattern.CinderDrum,
+            WeaponRange = 48f,
+            FireInterval = .32f,
+            BaseDamage = 64f,
+            RotatesIndependently = false
+        },
+        new MountModuleDef
+        {
+            Id = "mod_coil",
+            Category = ModuleCategory.Weapon,
+            DisplayName = "跨厢感应线圈",
+            Summary = "本厢与前后各一辆存活邻车同步放电，减速敌人，重叠区可重复命中",
+            AccentColor = new Color("76e6d8"),
+            VisualTurretAssetKey = "car_coil",
+            BaseBuyCost = 29,
+            Weight = 2,
+            PowerDelta = -3,
+            BonusShield = 36f,
+            HasWeapon = true,
+            Weapon = WeaponPattern.InductionCoil,
+            WeaponRange = 80f,
+            FireInterval = 1.65f,
+            BaseDamage = 55f,
+            RotatesIndependently = false
+        },
+
         // ==================== 能源类模块（发电机） ====================
         new MountModuleDef
         {
@@ -480,8 +521,8 @@ public static class PartCatalog
             BaseDamage = 14f,
             RotatesIndependently = false,
             MagnetBonus = 65f,
-            ScrapGenAmount = 3,
-            ScrapGenInterval = 5.5f
+            ScrapGenAmount = 1,
+            ScrapGenInterval = 6f
         },
         new MountModuleDef
         {
@@ -504,8 +545,8 @@ public static class PartCatalog
             BaseDamage = 32f,
             RotatesIndependently = false,
             MagnetBonus = 115f,
-            ScrapGenAmount = 6,
-            ScrapGenInterval = 4.8f,
+            ScrapGenAmount = 2,
+            ScrapGenInterval = 7.5f,
             AuraElementLevel = 1
         },
 

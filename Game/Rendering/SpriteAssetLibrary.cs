@@ -10,7 +10,7 @@ using ConvoyArena.Enemies.Boss;
 namespace ConvoyArena.Rendering;
 
 /// <summary>
-/// 加载并缓存地面贴图、车辆与敌人预渲染图集，并支持动态合成商店预览缩略图。
+/// 加载并缓存地面贴图、车辆与敌人预渲染图集，并缓存商店展示用的图集裁切区域。
 /// </summary>
 public sealed class SpriteAssetLibrary
 {
@@ -22,6 +22,10 @@ public sealed class SpriteAssetLibrary
     public PrerenderSpriteAsset? ScrapPile { get; private set; }
     public Texture2D? ArenaFloorTile { get; private set; }
     public Texture2D? OuterSandTile { get; private set; }
+    private Texture2D _rigIcons = null!;
+
+    public (Texture2D Atlas, Rect2 Region) RigIcon(RigId id) =>
+        (_rigIcons, new Rect2((int)id % 5 * 48, (int)id / 5 * 40, 48, 40));
 
     private static readonly Dictionary<string, EnemyKind> EnemyKeyMap = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -39,6 +43,9 @@ public sealed class SpriteAssetLibrary
     /// </summary>
     public void LoadAll()
     {
+        _previewFrames.Clear();
+        _rigIcons = LoadTexture("res://Assets/Sprites/UI/rig_icons.png")
+            ?? throw new InvalidOperationException("Missing rig_icons.png");
         Vehicles.Clear();
         Enemies.Clear();
         ScrapPile = null;
@@ -202,110 +209,31 @@ public sealed class SpriteAssetLibrary
         if (LoadBossTexture(suffix) is { } texture) BossProjectiles[kind] = texture;
     }
 
-    /// <summary>
-    /// 将指定朝向的底盘与炮塔叠加合成为一张独立图标，供商店与详情面板显示。
-    /// </summary>
-    public Texture2D? BuildVehiclePreviewIcon(string assetKey, int dirIndex = 4)
+    // 按需读取一次图集，记录展示所用的六个方向的有效像素边界。后续直接画原图集，
+    // 不在刷新、悬停和切换等级时反复回读整张贴图或创建新的 GPU 纹理。
+    private readonly Dictionary<(string Key, bool Hull), Rect2[,]> _previewFrames = new();
+
+    public (Texture2D Texture, Rect2 Source) PreviewFrame(string key, bool chassis, int tier, int turn)
     {
-        return BuildCompositeVehiclePreview(assetKey, assetKey, dirIndex);
-    }
-
-    /// <summary>
-    /// 将任意车身底盘资产与任意炮塔资产实时叠加合成一张预览图标（用于主车自由拼装预览）。
-    /// </summary>
-    public Texture2D? BuildCompositeVehiclePreview(string chassisKey, string? turretKey, int dirIndex = 4, int tier = 1)
-    {
-        if (!Vehicles.TryGetValue(chassisKey, out PrerenderSpriteAsset? chassisAsset))
+        var asset = Vehicles[key];
+        var texture = chassis ? asset.ChassisTexture : asset.TurretTexture!;
+        if (!_previewFrames.TryGetValue((key, chassis), out var frames))
         {
-            return null;
+            frames = new Rect2[asset.Tiers, 6];
+            using var atlas = ConvertToRgba8(texture);
+            for (int t = 0; t < asset.Tiers; t++)
+            for (int f = 0; f < frames.GetLength(1); f++)
+            {
+                int direction = Mathf.PosMod(3 - f, asset.Directions);
+                Rect2 tile = chassis ? asset.GetChassisSrcRect(direction, tier: t + 1)
+                                     : asset.GetTurretSrcRect(direction, t + 1);
+                using var image = atlas?.GetRegion((Rect2I)tile);
+                var crop = image?.GetUsedRect() ?? default;
+                frames[t, f] = crop.HasArea() ? new Rect2(tile.Position + crop.Position, crop.Size) : tile;
+            }
+            _previewFrames[(key, chassis)] = frames;
         }
-
-        Image? chassisImg = ConvertToRgba8(chassisAsset.ChassisTexture);
-        if (chassisImg == null)
-        {
-            return null;
-        }
-
-        int clampedDir = Mathf.PosMod(dirIndex, Mathf.Max(1, chassisAsset.Directions));
-        Rect2 chassisSrc = chassisAsset.GetChassisSrcRect(clampedDir, 0, tier);
-
-        Image canvas = Image.CreateEmpty(chassisAsset.ChassisFrameW, chassisAsset.ChassisFrameH, false, Image.Format.Rgba8);
-        var chassisRegion = new Rect2I(
-            (int)chassisSrc.Position.X,
-            (int)chassisSrc.Position.Y,
-            chassisAsset.ChassisFrameW,
-            chassisAsset.ChassisFrameH);
-        canvas.BlitRect(chassisImg, chassisRegion, Vector2I.Zero);
-
-        if (!string.IsNullOrEmpty(turretKey) &&
-            Vehicles.TryGetValue(turretKey, out PrerenderSpriteAsset? turretAsset) &&
-            turretAsset.TurretTexture != null &&
-            ConvertToRgba8(turretAsset.TurretTexture) is { } turretImg)
-        {
-            int tDir = Mathf.PosMod(dirIndex, Mathf.Max(1, turretAsset.Directions));
-            Rect2 turretSrc = turretAsset.GetTurretSrcRect(tDir, tier);
-            float bodyAngle = chassisAsset.DirIndexToAngle(clampedDir);
-            Vector2 pixelOffset = chassisAsset.ComputeTurretOffset(bodyAngle, bodyAngle, 0f, 1f)
-                / Mathf.Max(0.01f, chassisAsset.WorldScale);
-
-            int destX = Mathf.RoundToInt((chassisAsset.ChassisFrameW - turretAsset.TurretFrameW) * 0.5f + pixelOffset.X);
-            int destY = Mathf.RoundToInt((chassisAsset.ChassisFrameH - turretAsset.TurretFrameH) * 0.5f + pixelOffset.Y);
-
-            var turretRegion = new Rect2I(
-                (int)turretSrc.Position.X,
-                (int)turretSrc.Position.Y,
-                turretAsset.TurretFrameW,
-                turretAsset.TurretFrameH);
-            canvas.BlendRect(turretImg, turretRegion, new Vector2I(destX, destY));
-        }
-
-        return ImageTexture.CreateFromImage(TrimToSquareCanvas(canvas, padding: 2));
-    }
-
-    /// <summary>
-    /// 提取纯车体/车厢底板预览图标（不含炮塔，用于底盘/车身/车厢平台商品卡）。
-    /// </summary>
-    public Texture2D? BuildChassisOnlyPreview(string assetKey, int dirIndex = 4, int tier = 1)
-    {
-        return BuildCompositeVehiclePreview(assetKey, null, dirIndex, tier);
-    }
-
-    /// <summary>
-    /// 提取独立炮塔/模块预览图标（用于主车炮台、机枪、发电机、维修塔等模块卡）。
-    /// </summary>
-    public Texture2D? BuildTurretOnlyPreview(string assetKey, int dirIndex = 4, int tier = 1)
-    {
-        if (!Vehicles.TryGetValue(assetKey, out PrerenderSpriteAsset? asset) ||
-            asset.TurretTexture == null ||
-            ConvertToRgba8(asset.TurretTexture) is not { } turretImg)
-        {
-            return BuildChassisOnlyPreview(assetKey, dirIndex, tier);
-        }
-
-        int clampedDir = Mathf.PosMod(dirIndex, Mathf.Max(1, asset.Directions));
-        Rect2 src = asset.GetTurretSrcRect(clampedDir, tier);
-        Image canvas = Image.CreateEmpty(asset.TurretFrameW, asset.TurretFrameH, false, Image.Format.Rgba8);
-        var region = new Rect2I((int)src.Position.X, (int)src.Position.Y, asset.TurretFrameW, asset.TurretFrameH);
-        canvas.BlitRect(turretImg, region, Vector2I.Zero);
-        return ImageTexture.CreateFromImage(TrimToSquareCanvas(canvas, padding: 2));
-    }
-
-    /// <summary>
-    /// 裁切四周透明留白并居中放入正方形画布，让预览图标在 UI 小方格中清晰饱满。
-    /// </summary>
-    private static Image TrimToSquareCanvas(Image source, int padding = 2)
-    {
-        Rect2I used = source.GetUsedRect();
-        if (used.Size.X <= 0 || used.Size.Y <= 0)
-        {
-            return source;
-        }
-
-        int side = Mathf.Max(used.Size.X, used.Size.Y) + padding * 2;
-        Image trimmed = Image.CreateEmpty(side, side, false, Image.Format.Rgba8);
-        var dest = new Vector2I((side - used.Size.X) / 2, (side - used.Size.Y) / 2);
-        trimmed.BlitRect(source, used, dest);
-        return trimmed;
+        return (texture, frames[Mathf.Clamp(tier - 1, 0, asset.Tiers - 1), turn]);
     }
 
     private static PrerenderSpriteAsset? ParseSpriteAsset(JsonElement entryElement)

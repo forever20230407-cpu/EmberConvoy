@@ -11,11 +11,11 @@ public static class GameConfig
     public const int MaxCarriages = 6;
     public const int MaxSpareItems = 8;
     public const int StartingScrap = 12;
-    public const int ShopSlotCount = 5;
+    public const int ShopSlotCount = 6;
     public const int BaseRerollCost = 5;
-    public const int RerollCostStep = 2;
+    public const int RerollCostStep = 3;
     public const int WaveClearBonusBase = 16;
-    public const int WaveClearBonusPerWave = 5;
+    public const int WaveClearBonusPerWave = 3;
 
     // 电力与牵引载重平衡常数
     public const float PowerSurplusFireRatePerUnit = 0.035f;

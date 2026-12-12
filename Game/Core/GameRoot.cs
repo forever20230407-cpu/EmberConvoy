@@ -75,6 +75,7 @@ public partial class GameRoot : Node2D
 
     public override void _UnhandledInput(InputEvent @event)
     {
+        if (_phase == GamePhase.Shop) return;
 #if DEBUG
         if (@event is InputEventKey { Pressed: true, Echo: false } key && HandleBossDebugKey(key.Keycode)) return;
 #endif
@@ -96,7 +97,11 @@ public partial class GameRoot : Node2D
     {
         float deltaTime = Mathf.Min((float)delta, 0.05f);
 
-        if (_phase == GamePhase.Combat && !_isPaused)
+        if (_phase == GamePhase.Shop)
+        {
+            StepShopPresentation(deltaTime);
+        }
+        else if (_phase == GamePhase.Combat && !_isPaused)
         {
             if (BossIntroPlaying)
             {
@@ -153,7 +158,7 @@ public partial class GameRoot : Node2D
             showBars: _phase == GamePhase.Combat,
             showAimReticle: isActiveCombat,
             aimWorldPos: reticlePos,
-            isManualFiring: isActiveCombat && Input.IsMouseButtonPressed(MouseButton.Left),
+            isManualFiring: isActiveCombat && !_waitForFireRelease && Input.IsMouseButtonPressed(MouseButton.Left),
             hasManualEnergy: hasManualEnergy,
             manualCooldownRatio: _combat.ManualAttackCooldownRatio,
             manualSplashRadius: manualSplashRadius,
@@ -172,6 +177,8 @@ public partial class GameRoot : Node2D
         _decals = AddChildNode<GroundDecalLayer>("GroundDecalLayer");
         _decals.Initialize();
 
+        AddChildNode<GroundCinders>("GroundCinders").Initialize(_combat);
+
         _hazards = AddChildNode<GroundHazardLayer>("GroundHazardLayer");
         _hazards.Initialize();
 
@@ -189,7 +196,7 @@ public partial class GameRoot : Node2D
         _sfx.Initialize();
 
         _hud = AddChildNode<HudOverlay>("HudOverlay");
-        _hud.Initialize(_ui);
+        _hud.Initialize(_ui, _assets);
         var bossLayer = new CanvasLayer { Name = "BossHudLayer", Layer = 11 };
         AddChild(bossLayer);
         _bossHud = new BossHud();
@@ -200,7 +207,7 @@ public partial class GameRoot : Node2D
         _shopUi.Initialize(_ui, _assets);
 
         _modals = AddChildNode<EndScreenOverlay>("EndScreenOverlay");
-        _modals.Initialize(_ui);
+        _modals.Initialize(_ui, _assets);
     }
 
     private T AddChildNode<T>(string nodeName) where T : Node, new()
@@ -279,6 +286,10 @@ public partial class GameRoot : Node2D
         _convoy.OnEngineerScrapGenerated += HandleEngineerScrapGenerated;
         _convoy.OnUnitDisabled += HandleConvoyUnitDisabled;
         _convoy.OnWallHit += HandleConvoyWallHit;
+        _convoy.ShieldTransferred += (back, front) =>
+            _combat.SpawnBeam(back.Position, front.Position, new Color("8be4d4"), 2.3f, .23f);
+        _convoy.PistonReady += position =>
+            _combat.SpawnRing(position, 32f, 9f, new Color("ffbd70"), 2.2f, .22f);
     }
 
     private void WireModalEvents()
@@ -296,6 +307,7 @@ public partial class GameRoot : Node2D
         _shopUi.OnBuyOfferClicked += HandleShopBuy;
         _shopUi.OnToggleLockClicked += HandleShopToggleLock;
         _shopUi.OnRerollClicked += HandleShopReroll;
+        _shopUi.OnOrderClicked += HandleShopOrder;
         _shopUi.OnRandomAssembleClicked += HandleRandomAssemble;
         _shopUi.OnFuseClicked += HandleShopFuse;
         _shopUi.OnEquipSpareTractorPartClicked += HandleEquipSpareTractorPart;
@@ -314,9 +326,11 @@ public partial class GameRoot : Node2D
         if (HandleTimedSpawns()) return;
 
         Vector2 moveInput = ReadMoveInput();
-        bool isNitroHeld = Input.IsKeyPressed(Key.Space) || Input.IsKeyPressed(Key.Shift);
+        bool isNitroHeld = BattleKeyHeld(Key.Space) || BattleKeyHeld(Key.Shift);
         bool manualFireJustPressed = _manualAttackQueued;
-        bool manualFireRequested = manualFireJustPressed || Input.IsMouseButtonPressed(MouseButton.Left);
+        bool fireHeld = Input.IsMouseButtonPressed(MouseButton.Left);
+        if (!fireHeld) _waitForFireRelease = false;
+        bool manualFireRequested = manualFireJustPressed || (fireHeld && !_waitForFireRelease);
         _manualAttackQueued = false;
         Vector2 aimWorldPos = GetGlobalMousePosition();
 
@@ -409,7 +423,7 @@ public partial class GameRoot : Node2D
         BeginWave(wave);
     }
 
-    private void BeginWave(int waveNumber)
+    private void BeginWave(int waveNumber, bool departing = false)
     {
         ResetBossEncounter();
         _currentWave = waveNumber;
@@ -419,40 +433,54 @@ public partial class GameRoot : Node2D
         _nitroBoostPlayedForHold = false;
         _hitstopTimer = 0f;
 
-        _convoy.PrepareForWaveStart();
-        _decals.ClearAll();
+        _convoy.Run.Depart(waveNumber, _convoy.Scrap);
+        if (departing)
+        {
+            _convoy.PositionForService(_shopOrigin, 0f);
+            BlockHeldShopInputs();
+        }
+        else
+        {
+            _convoy.PositionForService();
+            _decals.ClearAll();
+            _camera.SnapTo(Vector2.Zero, 1.95f);
+            SetShopLight(0f);
+            _blockedKeys.Clear();
+            _waitForFireRelease = false;
+        }
         _combat.ClearForWaveStart();
         _enemies.StartWave(waveNumber);
 
-        _camera.SnapTo(Vector2.Zero, 1.95f);
+        _hud.UpdateHud(_convoy, _enemies, 0f);
         _hud.SetHudVisible(true);
 
         WaveDefinition wave = _enemies.Spawner.CurrentWave;
-        string bannerText = $"第 {wave.WaveNumber} 波 · 持续 {wave.WaveDuration:0}s（生成 {wave.SpawnRate:0.0}/s · 上限 {wave.MaxPopulation}）";
+        string bannerText = $"第 {wave.WaveNumber} 波 · {wave.WaveDuration:0} 秒";
         _hud.ShowBanner(bannerText, PixelUi.EmberBright, 2.5f);
     }
 
     private void EnterShopAfterWave()
     {
+        bool defeatedBoss = _boss?.DeathFinished == true;
         ResetBossEncounter();
         _phase = GamePhase.Shop;
         _isPaused = false;
 
         int sweptScrap = _combat.CollectAllRemainingScrap(_convoy);
+        var (payout, receipts) = _convoy.SettleRunGoods();
         int clearBonus = WaveConfig.GetWaveClearBonus(_currentWave);
         _convoy.Scrap += clearBonus;
 
         _enemies.ClearAll();
         _combat.ClearForWaveStart();
-        _convoy.PrepareForWaveStart();
+        BeginShopPresentation();
 
         _sfx.Play(SoundCue.WaveClear);
         _hud.SetHudVisible(false);
-        _shopModel.OpenForWave(_currentWave);
+        _shopModel.OpenForWave(_currentWave, _convoy, receipts, defeatedBoss);
         _shopUi.Open(_currentWave, _shopModel, _convoy);
 
-        string extraText = sweptScrap > 0 ? $"（额外回收 +{sweptScrap} 废铁）" : "";
-        _shopUi.ShowToast($"第 {_currentWave} 波完成，奖励 +{clearBonus} 废铁{extraText}", PixelUi.AuraMint);
+        _shopUi.ShowIncome(clearBonus + sweptScrap + payout);
     }
 
     private void EnterGameOver()
@@ -462,7 +490,7 @@ public partial class GameRoot : Node2D
         _isPaused = false;
         _hud.SetHudVisible(false);
         _shopUi.Close();
-        _modals.ShowGameOver(_currentWave, _enemies.TotalKills, _convoy.Units);
+        _modals.ShowGameOver(_currentWave, _enemies.TotalKills, _convoy);
     }
 
     private void SetPaused(bool paused)
@@ -474,7 +502,7 @@ public partial class GameRoot : Node2D
         if (paused)
         {
             _sfx.Play(SoundCue.UiInteract);
-            _modals.ShowPause(_sfx.Muted, _camera.ShakeEnabled);
+            _modals.ShowPause(_sfx.Muted, _camera.ShakeEnabled, _convoy);
         }
         else
         {
@@ -574,201 +602,126 @@ public partial class GameRoot : Node2D
         }
     }
 
-    private void NotifyShopActionSucceeded(SoundCue cue, string message, Color toastColor)
+    private void ShopChanged(SoundCue cue)
     {
         _sfx.Play(cue);
         _shopUi.Refresh(_currentWave, _shopModel, _convoy);
-        _shopUi.ShowToast(message, toastColor);
+    }
+
+    private void ShopRejected(string reason)
+    {
+        _sfx.Play(SoundCue.UiError);
+        _shopUi.ShowError(string.IsNullOrEmpty(reason) ? "装载位已变化，请重新选择" : reason);
     }
 
     private void HandleShopBuy(int slotIndex, int preferredCarriageIndex)
     {
-        if (slotIndex < 0 || slotIndex >= _shopModel.Offers.Length)
+        if (slotIndex < 0 || slotIndex >= _shopModel.Offers.Length) return;
+        var offer = _shopModel.Offers[slotIndex];
+        if (!_convoy.TryBuyOffer(offer, preferredCarriageIndex, out string reason, out bool fused))
         {
+            ShopRejected(reason == "废铁不足" ? $"购买还差 {offer.Price - _convoy.Scrap} 废铁" : reason);
             return;
         }
-
-        ShopOffer offer = _shopModel.Offers[slotIndex];
-        if (offer == null || offer.Sold)
-        {
-            return;
-        }
-
-        if (!_convoy.TryBuyOffer(offer, preferredCarriageIndex, out string message, out bool fused))
-        {
-            _sfx.Play(SoundCue.UiError);
-            _shopUi.ShowToast(string.IsNullOrEmpty(message) ? "无法购买该商品" : message, PixelUi.AlertSoft);
-            return;
-        }
-
         offer.Sold = true;
         offer.Locked = false;
-        NotifyShopActionSucceeded(
-            fused ? SoundCue.ShopFuse : SoundCue.ShopBuy,
-            message,
-            fused ? PixelUi.FusionGold : PixelUi.IonBright);
+        ShopChanged(fused ? SoundCue.ShopFuse : SoundCue.ShopBuy);
     }
 
     private void HandleShopToggleLock(int slotIndex)
     {
-        if (_shopModel.ToggleLock(slotIndex))
-        {
-            bool locked = _shopModel.Offers[slotIndex].Locked;
-            NotifyShopActionSucceeded(
-                SoundCue.UiInteract,
-                locked ? $"已锁定 [{slotIndex + 1}] 号商品，刷新或下波时将保留" : $"已解除 [{slotIndex + 1}] 号商品锁定",
-                locked ? PixelUi.FusionGold : PixelUi.TextSecondary);
-        }
+        if (_shopModel.ToggleLock(slotIndex)) ShopChanged(SoundCue.UiInteract);
+        else if (_shopModel.Order != null) ShopRejected("须留一个货位接收寻件");
     }
 
-    private void HandleShopSellCarriage(int unitIndex)
+    private void HandleShopOrder(FusionTargetKind kind, string defId, int tier)
     {
-        if (_convoy.TrySellCarriage(unitIndex, out int refund, out string soldName, out int rescuedCount))
-        {
-            string rescuedNote = rescuedCount > 0 ? $"，已将 {rescuedCount} 个模块退回备件库" : "";
-            NotifyShopActionSucceeded(
-                SoundCue.ShopSell,
-                $"已拆解 {soldName}，回收 +{refund} 废铁{rescuedNote}",
-                PixelUi.EmberBright);
-        }
+        if (_shopModel.TryOrder(kind, defId, tier, out string reason)) ShopChanged(SoundCue.ShopBuy);
+        else ShopRejected(reason);
     }
 
     private void HandleShopReroll()
     {
         int scrap = _convoy.Scrap;
-        int rerollCost = _shopModel.CurrentRerollCost;
-
-        if (_shopModel.TryReroll(ref scrap))
+        if (!_shopModel.TryReroll(ref scrap))
         {
-            _convoy.Scrap = scrap;
-            NotifyShopActionSucceeded(
-                SoundCue.ShopRefresh,
-                $"补给已刷新（-{rerollCost} 废铁）",
-                PixelUi.IonBright);
+            ShopRejected(_shopModel.AllLocked ? "货架已全部锁定" : $"刷新还差 {_shopModel.CurrentRerollCost - scrap} 废铁");
+            return;
         }
-        else
-        {
-            _sfx.Play(SoundCue.UiError);
-            _shopUi.ShowToast($"废铁不足，刷新需要 {rerollCost} 废铁", PixelUi.AlertSoft);
-        }
+        _convoy.Scrap = scrap;
+        ShopChanged(SoundCue.ShopRefresh);
     }
 
     private void HandleRandomAssemble()
     {
-        if (_convoy.TryRandomAssemble(out string message))
-        {
-            NotifyShopActionSucceeded(SoundCue.ShopFuse, message, PixelUi.FusionGold);
-        }
-        else
-        {
-            _sfx.Play(SoundCue.UiError);
-            _shopUi.ShowToast(message, PixelUi.AlertSoft);
-        }
+        if (_convoy.TryRandomAssemble(out _)) ShopChanged(SoundCue.ShopFuse);
+        else ShopRejected("暂无可重新组装的装备");
     }
 
     private void HandleShopMoveCarriage(int unitIndex, int delta)
     {
-        if (_convoy.TryMoveCarriage(unitIndex, delta))
-        {
-            int newSlotNumber = unitIndex + delta + 1;
-            NotifyShopActionSucceeded(
-                SoundCue.UiInteract,
-                $"车厢已移至 #{newSlotNumber} 号位，供电直连与相邻光环已更新",
-                PixelUi.AuraMint);
-        }
+        if (_convoy.TryMoveCarriage(unitIndex, delta)) ShopChanged(SoundCue.UiInteract);
+        else ShopRejected("车厢已在编队边缘");
     }
 
     private void HandleShopFuse(FusionTargetKind kind, string defId, int fromTier)
     {
-        if (_convoy.TryFuse(kind, defId, fromTier, out string upgradedName))
-        {
-            NotifyShopActionSucceeded(
-                SoundCue.ShopFuse,
-                $"二合一升阶完成：{upgradedName}！",
-                PixelUi.FusionGold);
-        }
+        if (_convoy.TryFuse(kind, defId, fromTier, out _)) ShopChanged(SoundCue.ShopFuse);
+        else ShopRejected("合成需要两件同款同阶装备");
     }
 
     private void HandleEquipSpareTractorPart(int spareIndex)
     {
-        if (_convoy.TryEquipSpareTractorPart(spareIndex, out string message, out bool fused))
-        {
-            NotifyShopActionSucceeded(
-                fused ? SoundCue.ShopFuse : SoundCue.ShopBuy,
-                message,
-                fused ? PixelUi.FusionGold : PixelUi.EmberBright);
-        }
+        if (_convoy.TryEquipSpareTractorPart(spareIndex, out string reason, out bool fused))
+            ShopChanged(fused ? SoundCue.ShopFuse : SoundCue.ShopBuy);
+        else ShopRejected(reason);
     }
 
     private void HandleMountSpareModule(int spareIndex, int unitIndex, int socketIndex)
     {
-        if (_convoy.TryMountSpareModule(spareIndex, unitIndex, socketIndex, out string message, out bool fused))
-        {
-            NotifyShopActionSucceeded(
-                fused ? SoundCue.ShopFuse : SoundCue.ShopBuy,
-                message,
-                fused ? PixelUi.FusionGold : PixelUi.GunLime);
-        }
+        if (_convoy.TryMountSpareModule(spareIndex, unitIndex, socketIndex, out string reason, out bool fused))
+            ShopChanged(fused ? SoundCue.ShopFuse : SoundCue.ShopBuy);
+        else ShopRejected(reason);
     }
 
     private void HandleMoveOrSwapMountedModule(int fromUnit, int fromSocket, int toUnit, int toSocket)
     {
-        if (_convoy.TryMoveOrSwapMountedModule(fromUnit, fromSocket, toUnit, toSocket, out string message, out bool fused))
-        {
-            NotifyShopActionSucceeded(
-                fused ? SoundCue.ShopFuse : SoundCue.UiInteract,
-                message,
-                fused ? PixelUi.FusionGold : PixelUi.IonBright);
-        }
+        if (_convoy.TryMoveOrSwapMountedModule(fromUnit, fromSocket, toUnit, toSocket, out string reason, out bool fused))
+            ShopChanged(fused ? SoundCue.ShopFuse : SoundCue.UiInteract);
+        else ShopRejected(reason);
     }
 
     private void HandleUnmountModule(int unitIndex, int socketIndex)
     {
-        if (_convoy.TryUnmountModuleToSpare(unitIndex, socketIndex, out string message))
-        {
-            NotifyShopActionSucceeded(SoundCue.UiInteract, message, PixelUi.TextPrimary);
-        }
-        else
-        {
-            _sfx.Play(SoundCue.UiError);
-            _shopUi.ShowToast(message, PixelUi.AlertSoft);
-        }
+        if (_convoy.TryUnmountModuleToSpare(unitIndex, socketIndex, out string reason))
+            ShopChanged(SoundCue.UiInteract);
+        else ShopRejected(_convoy.SpareParts.Count == GameConfig.MaxSpareItems ? "备件库已满，无法卸下模块" : reason);
     }
 
     private void HandleSellSpareItem(int spareIndex)
     {
-        if (_convoy.TrySellSpareItem(spareIndex, out int refund, out string soldName))
-        {
-            NotifyShopActionSucceeded(
-                SoundCue.ShopSell,
-                $"已拆卖备件 {soldName}，回收 +{refund} 废铁",
-                PixelUi.EmberBright);
-        }
+        if (_convoy.TrySellSpareItem(spareIndex, out _, out _)) ShopChanged(SoundCue.ShopSell);
+        else ShopRejected("请选择要出售的备件");
     }
 
     private void HandleSellMountedModule(int unitIndex, int socketIndex)
     {
-        if (_convoy.TrySellMountedModule(unitIndex, socketIndex, out int refund, out string soldName))
-        {
-            NotifyShopActionSucceeded(
-                SoundCue.ShopSell,
-                $"已拆卖模块 {soldName}，回收 +{refund} 废铁",
-                PixelUi.EmberBright);
-        }
+        if (_convoy.TrySellMountedModule(unitIndex, socketIndex, out _, out _)) ShopChanged(SoundCue.ShopSell);
+        else ShopRejected("请选择要出售的模块");
     }
 
-    private void HandleNextWaveClicked()
+    private void HandleShopSellCarriage(int unitIndex)
     {
-        _shopUi.Close();
-        BeginWave(_currentWave + 1);
+        if (_convoy.TrySellCarriage(unitIndex, out _, out _, out _)) ShopChanged(SoundCue.ShopSell);
+        else ShopRejected("请选择要出售的车厢");
     }
 
-    private static Vector2 ReadMoveInput()
+    private Vector2 ReadMoveInput()
     {
-        bool right = Input.IsKeyPressed(Key.D) || Input.IsKeyPressed(Key.Right);
-        bool left = Input.IsKeyPressed(Key.A) || Input.IsKeyPressed(Key.Left);
-        bool down = Input.IsKeyPressed(Key.S) || Input.IsKeyPressed(Key.Down);
-        bool up = Input.IsKeyPressed(Key.W) || Input.IsKeyPressed(Key.Up);
+        bool right = BattleKeyHeld(Key.D) || BattleKeyHeld(Key.Right);
+        bool left = BattleKeyHeld(Key.A) || BattleKeyHeld(Key.Left);
+        bool down = BattleKeyHeld(Key.S) || BattleKeyHeld(Key.Down);
+        bool up = BattleKeyHeld(Key.W) || BattleKeyHeld(Key.Up);
 
         float axisX = (right ? 1f : 0f) - (left ? 1f : 0f);
         float axisY = (down ? 1f : 0f) - (up ? 1f : 0f);

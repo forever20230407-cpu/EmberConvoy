@@ -2,6 +2,7 @@ using Godot;
 using ConvoyArena.Convoy;
 using ConvoyArena.Data;
 using ConvoyArena.Enemies;
+using ConvoyArena.Rendering;
 
 namespace ConvoyArena.UI;
 
@@ -34,9 +35,14 @@ public partial class HudOverlay : CanvasLayer
     private float _bannerTimer;
     private float _hintElapsed;
 
-    public void Initialize(PixelUi ui)
+    private SpriteAssetLibrary _assets = null!;
+    private ConvoyController? _fleet;
+    private Control _instruments = null!;
+
+    public void Initialize(PixelUi ui, SpriteAssetLibrary assets)
     {
         _ui = ui;
+        _assets = assets;
         Layer = 10;
         _root = PixelUi.AddChildNode(this, ui.CreateRootControl("HudRoot", visible: true, passInput: true));
 
@@ -44,6 +50,8 @@ public partial class HudOverlay : CanvasLayer
         BuildWaveStatusPanel();
         BuildBannerPanel();
         BuildControlsHintRow();
+        _instruments = PixelUi.AddChildNode(_root, ui.CreateRootControl("RigIndicators", visible: true, passInput: true));
+        _instruments.Draw += DrawInstruments;
     }
 
     public void SetHudVisible(bool visible)
@@ -66,6 +74,8 @@ public partial class HudOverlay : CanvasLayer
 
     public void UpdateHud(ConvoyController convoy, EnemySystem enemies, float deltaTime)
     {
+        _fleet = convoy;
+        _instruments.QueueRedraw();
         if (_bannerTimer > 0f)
         {
             _bannerTimer -= deltaTime;
@@ -135,6 +145,39 @@ public partial class HudOverlay : CanvasLayer
         else
         {
             _statsLbl.Text = $"敌方 {enemies.ActiveCount}/{wave.MaxPopulation}  ·  {wave.SpawnRate:0.0}/s  ·  击杀 {enemies.WaveKills}";
+        }
+    }
+
+    // 右上角只放需要把握时机的状态。不会用真实时钟推进蓄压或合约。
+    private void DrawInstruments()
+    {
+        if (_fleet is not { } fleet || fleet.MainTractor is not { } cab) return;
+        var run = fleet.Run;
+        float x = _instruments.Size.X - 164, y = 16;
+        void Gauge(RigId id, string text, float amount, bool ready)
+        {
+            var (atlas, src) = _assets.RigIcon(id);
+            Color color = RigCatalog.Get(id).Accent;
+            _instruments.DrawRect(new Rect2(x, y, 148, 28), new Color("120f11ce"));
+            _instruments.DrawTextureRectRegion(atlas, new Rect2(x + 4, y + 3, 24, 20), src);
+            _instruments.DrawString(_ui.PixelFont, new Vector2(x + 32, y + 18), text,
+                fontSize: 14, modulate: ready ? color : PixelUi.TextPrimary);
+            _instruments.DrawRect(new Rect2(x, y + 26, 148 * Mathf.Clamp(amount, 0, 1), 2), color);
+            y += 32;
+        }
+        if (run.Has(RigId.Piston))
+            Gauge(RigId.Piston, run.Charged ? "蓄炮就绪 ×2.2" : "冲刺蓄压", run.Charged ? 1 : run.BoostTime / .65f, run.Charged);
+        if (run.Has(RigId.Echo))
+            Gauge(RigId.Echo, run.ManualShots % 3 == 2 ? "下一发联射" : $"尾炮  {run.ManualShots % 3}/3",
+                (run.ManualShots % 3) / 3f, run.ManualShots % 3 == 2);
+        if (run.Has(RigId.BloodCell))
+            Gauge(RigId.BloodCell, cab.Shield >= 12 ? "燃盾 ×1.85" : "等待护盾", cab.Shield / 12f, cab.Shield >= 12);
+        if (run.Has(RigId.Scrapper))
+            Gauge(RigId.Scrapper, $"撞收  {run.RamBounty}/30", run.RamBounty / 30f, run.RamBounty >= 30);
+        if (run.Has(RigId.Escort))
+        {
+            bool safe = fleet.CarriageCount >= 3 && fleet.Units.TrueForAll(u => u.IsAlive);
+            Gauge(RigId.Escort, safe ? "押运中  +54" : "押金已失", safe ? 1 : 0, safe);
         }
     }
 

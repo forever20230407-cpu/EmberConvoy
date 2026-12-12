@@ -24,7 +24,7 @@ public static class WaveConfig
     {
         new(WaveNumber: 1,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 30f),
         new(WaveNumber: 2,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 30f),
-        new(WaveNumber: 3,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 60f,
+        new(WaveNumber: 3,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 45f,
             TimedSpawns: new[] { new TimedEnemySpawn(20f, EnemyKind.SiegeBeast, 1, Required: true) },
             ObjectiveSpawnRateMultiplier: 0.5f),
         new(WaveNumber: 4,  SpawnRate: 10f,  MaxPopulation: 100,  WaveDuration: 40f),

@@ -15,7 +15,7 @@ namespace ConvoyArena.Combat;
 /// 武器弹道规格配置见 <see cref="WeaponConfig"/>，通用战斗数值见 <see cref="CombatConfig"/>，
 /// 视觉特效对象池与粒子发射委托给 <see cref="CombatVfxSystem"/>。
 /// </summary>
-public sealed class CombatSystem
+public sealed partial class CombatSystem
 {
     public const int MaxProjectiles = CombatConfig.Pool.MaxProjectiles;
     public const int MaxScraps = CombatConfig.Pool.MaxScraps;
@@ -73,9 +73,14 @@ public sealed class CombatSystem
 
     public void ClearForWaveStart()
     {
-        for (int i = 0; i < MaxProjectiles; i++) Projectiles[i].Active = false;
+        for (int i = 0; i < MaxProjectiles; i++)
+        {
+            Projectiles[i].Active = false;
+            Projectiles[i].Salvo = null;
+        }
         for (int i = 0; i < MaxScraps; i++) Scraps[i].Active = false;
         for (int i = 0; i < MaxAcidPools; i++) AcidPools[i].Active = false;
+        ClearRigEffects();
         _vfx.Clear();
 
         _acidTickTimer = 0f;
@@ -91,9 +96,10 @@ public sealed class CombatSystem
         convoy.AddNitro(enemy.Spec.NitroOnKill);
         _vfx.SpawnEnemyDeathSplat(enemy, decals);
 
-        if (GD.Randf() <= enemy.Spec.ScrapDropChance)
+        int value = convoy.Run.RollSalvage(enemy);
+        if (value > 0)
         {
-            SpawnScrapDrop(enemy.Position, enemy.Spec.ScrapDrop, killDir);
+            SpawnScrapDrop(enemy.Position, value, killDir);
         }
     }
 
@@ -238,10 +244,12 @@ public sealed class CombatSystem
         UpdateManualAttack(convoy, enemies, arena, decals, aimWorldPos, manualFireRequested, manualFireJustPressed, deltaTime);
         UpdateConvoyWeapons(convoy, enemies, deltaTime);
         UpdateVehicleEnemyCollisions(convoy, enemies);
+        UpdateCinders(convoy, enemies, deltaTime);
         boss?.Tick(convoy, arena, this, decals, deltaTime);
         UpdateProjectiles(convoy, enemies, arena, decals, deltaTime);
         UpdateAcidPools(convoy, deltaTime);
         UpdateScraps(convoy, arena, deltaTime);
+        ShowRigRewards(convoy, deltaTime);
         _vfx.Update(deltaTime);
 
         convoy.NotifyPotentialUnitDeaths(_aliveSnapshot);
@@ -322,7 +330,10 @@ public sealed class CombatSystem
             return;
         }
 
-        if (!convoy.TryConsumeNitro(tractor.TractorManualEnergyCost))
+        ManualAttackSpec spec = WeaponConfig.GetManualAttack(tractor.TractorManualMode);
+        if (!HasRoomForSalvo(spec)) return;
+        float paid = tractor.TractorManualEnergyCost;
+        if (!convoy.TryConsumeNitro(paid))
         {
             if (manualFireJustPressed)
             {
@@ -331,7 +342,8 @@ public sealed class CombatSystem
             return;
         }
 
-        ManualAttackSpec spec = WeaponConfig.GetManualAttack(tractor.TractorManualMode);
+        convoy.Run.ManualShots++;
+        ManualSalvo? salvo = convoy.Run.Has(RigId.Siphon) ? new(convoy, paid) : null;
 
         tractor.TurretAngle = aimAngle;
         float effectiveFireRate = Mathf.Max(CombatConfig.Turret.ManualMinFireRateMul, tractor.BuffFireRateMul);
@@ -346,7 +358,7 @@ public sealed class CombatSystem
 
         bool applyBurn = tractor.BuffElementLevel >= 1;
         bool applyChain = tractor.BuffElementLevel >= 2;
-        float damage = tractor.TractorManualDamage;
+        float damage = ChargeManualAttack(convoy, tractor, visualMuzzle);
         float splashRadius = tractor.TractorManualSplashRadius;
 
         Vector2 flashEnd = spec.TargetedNova != null ? visualMuzzle : visualMuzzle + aimDir * 14f;
@@ -368,17 +380,18 @@ public sealed class CombatSystem
                 applyChain,
                 targetIndex: -1,
                 targetPos,
-                enemies);
+                enemies,
+                salvo);
         }
 
         if (spec.Volley != null)
         {
-            FireProjectileVolley(spec.Volley, muzzle, visualMuzzle, aimDir, damage, splashRadius, applyBurn, applyChain);
+            FireProjectileVolley(spec.Volley, muzzle, visualMuzzle, aimDir, damage, splashRadius, applyBurn, applyChain, salvo);
         }
 
         if (spec.Mortar != null)
         {
-            FireMortarArc(spec.Mortar, muzzle, visualMuzzle, targetPos, damage, splashRadius, applyBurn, applyChain);
+            FireMortarArc(spec.Mortar, muzzle, visualMuzzle, targetPos, damage, splashRadius, applyBurn, applyChain, salvo);
         }
 
         if (spec.TargetedNova != null)
@@ -392,6 +405,7 @@ public sealed class CombatSystem
                 applyBurn,
                 enemies,
                 decals);
+            CreditManualKills(salvo, novaKills);
             if (novaHits > 0)
             {
                 shakeToRequest = spec.TargetedNova.HitShake;
@@ -401,6 +415,9 @@ public sealed class CombatSystem
                 OnHitstopRequested?.Invoke(spec.TargetedNova.HitstopSec);
             }
         }
+
+        if (convoy.Run.Has(RigId.Echo) && convoy.Run.ManualShots % 3 == 0 && convoy.Tail is { IsAlive: true } tail)
+            FireEcho(tail, targetPos, damage, splashRadius, enemies);
 
         ManualFireMode mode = tractor.TractorManualMode;
         OnManualAttackFired?.Invoke(mode == ManualFireMode.EmpNovaBurst ? targetPos : muzzle, mode);
@@ -428,16 +445,16 @@ public sealed class CombatSystem
 
             if (unit.IsMainTractor)
             {
-                UpdateMainTractorAutoWeapon(unit, enemies, deltaTime);
+                UpdateMainTractorAutoWeapon(convoy, unit, enemies, deltaTime);
             }
             else
             {
-                UpdateCarriageMountedWeapons(unit, enemies, deltaTime);
+                UpdateCarriageMountedWeapons(convoy, i, enemies, deltaTime);
             }
         }
     }
 
-    private void UpdateMainTractorAutoWeapon(ConvoyUnit tractor, EnemySystem enemies, float deltaTime)
+    private void UpdateMainTractorAutoWeapon(ConvoyController convoy, ConvoyUnit tractor, EnemySystem enemies, float deltaTime)
     {
         tractor.FireCooldown = Mathf.Max(0f, tractor.FireCooldown - deltaTime);
         if (_manualAimHoldTimer > 0f)
@@ -480,16 +497,18 @@ public sealed class CombatSystem
             visualMuzzle: VisualOutlet?.Invoke(tractor, -1) ?? muzzle,
             turretAngle: tractor.TurretAngle,
             weaponRange: tractor.TractorAutoRange,
-            damage: tractor.TractorAutoBaseDamage,
+            damage: tractor.TractorAutoBaseDamage * tractor.BuffDamageMul,
             accentColor: tractor.TractorTurret?.Def.AccentColor ?? tractor.AccentColor,
             applyBurn: tractor.BuffElementLevel >= 1,
             applyChain: tractor.BuffElementLevel >= 2,
             targetIndex: targetIndex,
             enemies: enemies);
+        CountAutoShot(convoy, tractor, tractor.TractorTurret!.InstanceId, enemies);
     }
 
-    private void UpdateCarriageMountedWeapons(ConvoyUnit carriage, EnemySystem enemies, float deltaTime)
+    private void UpdateCarriageMountedWeapons(ConvoyController convoy, int unitIndex, EnemySystem enemies, float deltaTime)
     {
+        ConvoyUnit carriage = convoy.Units[unitIndex];
         MountSocketDef[]? sockets = carriage.Hull?.Def.Sockets;
         float cosBody = Mathf.Cos(carriage.Angle);
         float sinBody = Mathf.Sin(carriage.Angle);
@@ -515,8 +534,9 @@ public sealed class CombatSystem
             }
 
             float range = mod.EffectiveRange;
-            int targetIndex = enemies.FindNearestEnemy(mountWorldPos, range);
-            if (targetIndex < 0)
+            bool fixedEmitter = mod.Def.Weapon is WeaponPattern.CinderDrum or WeaponPattern.InductionCoil;
+            int targetIndex = fixedEmitter ? -1 : enemies.FindNearestEnemy(mountWorldPos, range);
+            if (!fixedEmitter && targetIndex < 0)
             {
                 mod.TurretAngle = mod.Def.RotatesIndependently
                     ? Mathf.LerpAngle(mod.TurretAngle, carriage.Angle, CombatConfig.Turret.AutoIdleReturnLerp * deltaTime)
@@ -524,7 +544,7 @@ public sealed class CombatSystem
                 continue;
             }
 
-            float aimAngle = (enemies.Enemies[targetIndex].Position - mountWorldPos).Angle();
+            float aimAngle = fixedEmitter ? carriage.Angle : (enemies.Enemies[targetIndex].Position - mountWorldPos).Angle();
             mod.TurretAngle = mod.Def.RotatesIndependently
                 ? Mathf.LerpAngle(mod.TurretAngle, aimAngle, CombatConfig.Turret.CarriageAutoAimLerp * deltaTime)
                 : carriage.Angle;
@@ -542,10 +562,21 @@ public sealed class CombatSystem
                 ? CombatConfig.Turret.CarriageRotatingRecoil
                 : CombatConfig.Turret.CarriageFixedRecoil;
 
+            float damage = mod.EffectiveDamage * carriage.BuffDamageMul
+                * (mod.Def.Category == ModuleCategory.Weapon ? carriage.CarriageWeaponDamageMul : 1f);
+            if (fixedEmitter)
+            {
+                if (mod.Def.Weapon == WeaponPattern.CinderDrum)
+                    LayCinder(convoy, carriage, range, damage * (carriage == convoy.Tail ? 1.6f : 1f));
+                else
+                    FireInductionCoil(convoy, unitIndex, s, range, damage, enemies);
+                CountAutoShot(convoy, carriage, mod.InstanceId, enemies);
+                continue;
+            }
+
             float muzzleOffset = CombatConfig.Turret.CarriageMuzzleBaseOffset
                 + (mod.Tier - 1) * CombatConfig.Turret.CarriageMuzzleOffsetPerTier;
             Vector2 muzzle = mountWorldPos + Vector2.FromAngle(aimAngle) * muzzleOffset;
-            float damage = mod.EffectiveDamage * (mod.Def.Category == ModuleCategory.Weapon ? carriage.CarriageWeaponDamageMul : 1f);
 
             FireWeaponPattern(
                 weapon: mod.Def.Weapon,
@@ -560,6 +591,7 @@ public sealed class CombatSystem
                 applyChain: carriage.BuffElementLevel >= 2,
                 targetIndex: targetIndex,
                 enemies: enemies);
+            CountAutoShot(convoy, carriage, mod.InstanceId, enemies);
         }
     }
 
@@ -630,7 +662,8 @@ public sealed class CombatSystem
         float baseDamage,
         float? unitSplashRadius,
         bool applyBurn,
-        bool applyChain)
+        bool applyChain,
+        ManualSalvo? salvo = null)
     {
         int count = Mathf.Max(1, spec.Count);
         float centerAngle = aimDir.Angle();
@@ -666,7 +699,8 @@ public sealed class CombatSystem
                 applyChainLightning: applyChain,
                 homing: spec.Homing,
                 knockback: spec.Knockback,
-                launchVisualOffset: visualMuzzle - spawnPos);
+                launchVisualOffset: visualMuzzle - spawnPos,
+                salvo: salvo);
         }
     }
 
@@ -678,7 +712,8 @@ public sealed class CombatSystem
         float damage,
         float? unitSplashRadius,
         bool applyBurn,
-        bool applyChain)
+        bool applyChain,
+        ManualSalvo? salvo = null)
     {
         float safeSpeed = Mathf.Max(1f, spec.Speed);
         float flightTime = Mathf.Clamp(
@@ -706,7 +741,8 @@ public sealed class CombatSystem
             knockback: spec.Knockback,
             launchVelZ: spec.LaunchVelZ,
             isManualArtillery: spec.IsHeavyArtillery,
-            launchVisualOffset: visualMuzzle - muzzle);
+            launchVisualOffset: visualMuzzle - muzzle,
+            salvo: salvo);
     }
 
     private void FireBeamAttack(
@@ -720,7 +756,8 @@ public sealed class CombatSystem
         bool applyChain,
         int targetIndex,
         Vector2 targetPos,
-        EnemySystem enemies)
+        EnemySystem enemies,
+        ManualSalvo? salvo = null)
     {
         bool ignite = spec.ForceIgnite || applyBurn;
         int chainJumps = applyChain
@@ -731,7 +768,8 @@ public sealed class CombatSystem
         {
             Vector2 beamEnd = muzzle + aimDir * weaponRange;
             _vfx.SpawnBeam(visualMuzzle, beamEnd, spec.Color, spec.VisualWidth, spec.DurationSec, arc: false);
-            DamageEnemiesAlongLine(muzzle, beamEnd, spec.PiercingHalfWidth, damage, ignite, enemies);
+            int kills = DamageEnemiesAlongLine(muzzle, beamEnd, spec.PiercingHalfWidth, damage, ignite, enemies);
+            CreditManualKills(salvo, kills);
 
             if (chainJumps > 0 && targetIndex >= 0)
             {
@@ -746,7 +784,8 @@ public sealed class CombatSystem
         }
 
         _vfx.SpawnBeam(visualMuzzle, targetPos, spec.Color, spec.VisualWidth, spec.DurationSec, arc: spec.ApplySlow);
-        enemies.ApplyDamage(targetIndex, damage, ignite, spec.ApplySlow, aimDir);
+        if (DealDirectDamage(enemies, targetIndex, damage, ignite, spec.ApplySlow, aimDir))
+            CreditManualKills(salvo, 1);
 
         if (chainJumps > 0)
         {
@@ -852,7 +891,7 @@ public sealed class CombatSystem
             for (int q = 0; q < _queryBuffer.Count; q++)
             {
                 int enemyIndex = _queryBuffer[q];
-                TryResolveUnitEnemyCollision(unit, enemyIndex, crushRadius, isWhipCrushing, convoy.IsNitroActive, enemies);
+                TryResolveUnitEnemyCollision(unit, enemyIndex, crushRadius, isWhipCrushing, convoy, enemies);
                 if (!unit.IsAlive)
                 {
                     break;
@@ -866,7 +905,7 @@ public sealed class CombatSystem
         int enemyIndex,
         float crushRadius,
         bool isWhipCrushing,
-        bool isNitroActive,
+        ConvoyController convoy,
         EnemySystem enemies)
     {
         EnemyEntity enemy = enemies.Enemies[enemyIndex];
@@ -902,12 +941,12 @@ public sealed class CombatSystem
         bool canRam = isWhipCrushing
             || (unit.IsMainTractor && closingSpeed >= CombatConfig.Ram.MainTractorMinClosingSpeed)
             || (unit.IsWhipSpecialist && closingSpeed >= CombatConfig.Ram.WhipSpecialistMinClosingSpeed)
-            || (isNitroActive && closingSpeed >= CombatConfig.Ram.NitroMinClosingSpeed);
+            || (convoy.IsNitroActive && closingSpeed >= CombatConfig.Ram.NitroMinClosingSpeed);
 
         if (canRam && (enemy.Kind != EnemyKind.SiegeBeast || enemy.DamageCooldown <= 0f))
         {
             if (enemy.Kind == EnemyKind.SiegeBeast) enemy.DamageCooldown = CombatConfig.Ram.EnemyContactDamageCooldownSec;
-            ApplyRamImpact(unit, enemyIndex, enemy, hitNormal, closingSpeed, isWhipCrushing, isNitroActive, enemies);
+            ApplyRamImpact(unit, enemyIndex, enemy, hitNormal, closingSpeed, isWhipCrushing, convoy, enemies);
         }
         else if (enemy.DamageCooldown <= 0f)
         {
@@ -925,7 +964,7 @@ public sealed class CombatSystem
         Vector2 hitNormal,
         float closingSpeed,
         bool isWhipCrushing,
-        bool isNitroActive,
+        ConvoyController convoy,
         EnemySystem enemies)
     {
         float speedScale = Mathf.Clamp(
@@ -933,10 +972,10 @@ public sealed class CombatSystem
             CombatConfig.Ram.SpeedScaleMin,
             CombatConfig.Ram.SpeedScaleMax);
         float whipMultiplier = isWhipCrushing ? CombatConfig.Ram.WhipDamageMul : 1f;
-        float nitroDmgMultiplier = isNitroActive ? (CombatConfig.Ram.NitroBaseDamageMul + unit.NitroRamDamageBonus) : 1f;
-        float ramDamage = unit.RamDamage * speedScale * whipMultiplier * nitroDmgMultiplier;
+        float nitroDmgMultiplier = convoy.IsNitroActive ? (CombatConfig.Ram.NitroBaseDamageMul + unit.NitroRamDamageBonus) : 1f;
+        float ramDamage = unit.RamDamage * unit.BuffRamMul * speedScale * whipMultiplier * nitroDmgMultiplier;
 
-        float nitroKbMultiplier = isNitroActive ? CombatConfig.Ram.NitroKnockbackMul : 1f;
+        float nitroKbMultiplier = convoy.IsNitroActive ? CombatConfig.Ram.NitroKnockbackMul : 1f;
         float knockbackSpeed = (unit.RamKnockback / Mathf.Max(CombatConfig.Ram.MinEnemyMass, enemy.Mass)) * nitroKbMultiplier;
         Vector2 launchDir = (hitNormal + unit.Velocity.Normalized() * CombatConfig.Ram.LaunchVelocityInheritWeight).Normalized();
 
@@ -946,12 +985,19 @@ public sealed class CombatSystem
             launchDir * knockbackSpeed,
             (float)GD.RandRange(CombatConfig.Ram.LaunchVelZMin, CombatConfig.Ram.LaunchVelZMax),
             (float)GD.RandRange(CombatConfig.Ram.LaunchSpinMin, CombatConfig.Ram.LaunchSpinMax));
-        enemies.ApplyDamage(
+        bool killed = DealDirectDamage(
+            enemies,
             enemyIndex,
             ramDamage,
             ignite: unit.RamIgnites || unit.BuffElementLevel >= 1,
             slow: unit.RamSlows,
             hitDir: hitNormal);
+        if (killed && convoy.Run.Has(RigId.Scrapper) && convoy.Run.RamBounty < 30)
+        {
+            convoy.Run.RamBounty += 2;
+            convoy.Scrap += 2;
+            _pendingBounty += 2;
+        }
 
         if (unit.RamShieldGain > 0f)
         {
@@ -1359,6 +1405,7 @@ public sealed class CombatSystem
                 launchVelZ,
                 projectile.ApplyChainLightning,
                 isHeavyArtillery);
+            CreditManualKills(projectile.Salvo, killCount);
 
             if (isHeavyArtillery)
             {
@@ -1407,7 +1454,7 @@ public sealed class CombatSystem
             if (projectile.SplashRadius > 1f)
             {
                 float knockback = projectile.Knockback > 0f ? projectile.Knockback : CombatConfig.Explosion.DefaultKnockback;
-                TriggerExplosion(
+                var result = TriggerExplosion(
                     projectile.Position,
                     projectile.SplashRadius,
                     projectile.Damage,
@@ -1416,14 +1463,18 @@ public sealed class CombatSystem
                     projectile.Color,
                     projectile.ApplyBurn,
                     knockback);
+                CreditManualKills(projectile.Salvo, result.KillCount);
             }
             else
             {
-                enemies.ApplyDamage(
+                bool killed = DealDirectDamage(
+                    enemies,
                     enemyIndex,
                     projectile.Damage,
                     ignite: projectile.ApplyBurn,
+                    slow: false,
                     hitDir: projectile.Velocity.Normalized());
+                if (killed) CreditManualKills(projectile.Salvo, 1);
 
                 if (projectile.ApplyChainLightning)
                 {
@@ -1668,7 +1719,7 @@ public sealed class CombatSystem
                 }
             }
 
-            bool killed = enemies.ApplyDamage(enemyIndex, damage, ignite, slow, hitDir);
+            bool killed = DealDirectDamage(enemies, enemyIndex, damage, ignite, slow, hitDir);
             if (killed)
             {
                 killCount++;
@@ -1694,7 +1745,7 @@ public sealed class CombatSystem
         return (hitCount, killCount);
     }
 
-    private void DamageEnemiesAlongLine(
+    private int DamageEnemiesAlongLine(
         Vector2 start,
         Vector2 end,
         float halfWidth,
@@ -1706,10 +1757,11 @@ public sealed class CombatSystem
         float lengthSq = segment.LengthSquared();
         if (lengthSq < 1f)
         {
-            return;
+            return 0;
         }
 
         Vector2 direction = segment.Normalized();
+        int kills = 0;
         for (int i = 0; i < EnemySystem.PoolSize; i++)
         {
             EnemyEntity enemy = enemies.Enemies[i];
@@ -1724,9 +1776,10 @@ public sealed class CombatSystem
 
             if (enemy.Position.DistanceSquaredTo(closestPoint) <= hitRadius * hitRadius)
             {
-                enemies.ApplyDamage(i, damage, ignite, slow: false, hitDir: direction);
+                if (DealDirectDamage(enemies, i, damage, ignite, slow: false, hitDir: direction)) kills++;
             }
         }
+        return kills;
     }
 
     private void TriggerChainLightning(int startIndex, float damage, int jumps, EnemySystem enemies)
@@ -1807,7 +1860,8 @@ public sealed class CombatSystem
         float launchVelZ = 0f,
         bool isManualArtillery = false,
         float mineFuse = 0f,
-        Vector2 launchVisualOffset = default)
+        Vector2 launchVisualOffset = default,
+        ManualSalvo? salvo = null)
     {
         int first = kind >= ProjectileKind.SiegeBio ? MaxProjectiles - 1 : 0;
         int step = first == 0 ? 1 : -1;
@@ -1822,6 +1876,7 @@ public sealed class CombatSystem
             projectile.Active = true;
             projectile.IsEnemy = isEnemy;
             projectile.IsManualArtillery = isManualArtillery;
+            projectile.Salvo = salvo;
             projectile.Kind = kind;
             projectile.StartPos = position;
             projectile.Position = position;

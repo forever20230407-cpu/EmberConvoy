@@ -30,7 +30,7 @@ public enum ManualFireMode
 public enum PartAffix
 {
     None = 0,
-    Overclocked, // 超频：伤害/射速/产电 +18%，耗电或重量微增
+    Overclocked, // 超频：提升武器输出或产电，耗电设备增加耗电
     Lightweight, // 轻量化：重量 -1（最低 0），机动更轻盈
     Reinforced,  // 强化装甲：额外生命与护盾
     Efficient,   // 节能改造：耗电 -1（或产电 +1）
@@ -158,6 +158,13 @@ public sealed record MountModuleDef
 /// </summary>
 public static class PartScaling
 {
+    public const float OverclockedOutputMul = 1.18f;
+    public const float OverclockedRateMul = 1.10f;
+    public const float OverclockedHullWeaponBonus = 0.14f;
+    public const float SelfAuraMul = 0.65f;
+    public const float SalvagedBuyMul = 0.75f;
+    public const float SalvagedSellMul = 0.85f;
+
     public static float GetTierStatMul(int tier) => Mathf.Clamp(tier, 1, 3) switch
     {
         1 => 1.0f,
@@ -188,7 +195,7 @@ public static class PartScaling
             _ => 3.30f
         };
 
-        float affixMul = affix == PartAffix.Salvaged ? 0.75f : affix == PartAffix.None ? 1.0f : 1.12f;
+        float affixMul = affix == PartAffix.Salvaged ? SalvagedBuyMul : affix == PartAffix.None ? 1.0f : 1.12f;
         return Mathf.Max(5, Mathf.RoundToInt(baseCost * tierMul * affixMul));
     }
 
@@ -200,7 +207,7 @@ public static class PartScaling
             2 => 2,
             _ => 4
         };
-        float affixMul = affix == PartAffix.Salvaged ? 0.85f : 1.0f;
+        float affixMul = affix == PartAffix.Salvaged ? SalvagedSellMul : 1.0f;
         return Mathf.Max(2, Mathf.RoundToInt(baseCost * copies * affixMul * GameConfig.SellRefundRatio));
     }
 
@@ -212,34 +219,6 @@ public static class PartScaling
         PartAffix.Efficient => "节能",
         PartAffix.Salvaged => "淘货",
         _ => ""
-    };
-
-    public static string GetAffixSummary(PartAffix affix) => affix switch
-    {
-        PartAffix.Overclocked => "输出/产电+18%",
-        PartAffix.Lightweight => "重量-1",
-        PartAffix.Reinforced => "耐久+25%",
-        PartAffix.Efficient => "电力更优+1",
-        PartAffix.Salvaged => "废土折扣-25%价",
-        _ => ""
-    };
-
-    public static Color GetAffixColor(PartAffix affix) => affix switch
-    {
-        PartAffix.Overclocked => Color.FromHtml("#FF8A2B"),
-        PartAffix.Lightweight => Color.FromHtml("#74E36B"),
-        PartAffix.Reinforced => Color.FromHtml("#2EE6FF"),
-        PartAffix.Efficient => Color.FromHtml("#FFD447"),
-        PartAffix.Salvaged => Color.FromHtml("#C8D4E0"),
-        _ => Color.FromHtml("#A6B4C4")
-    };
-
-    public static string GetModuleCategoryLabel(ModuleCategory category) => category switch
-    {
-        ModuleCategory.Weapon => "武器模块",
-        ModuleCategory.Generator => "能源模块",
-        ModuleCategory.Support => "辅助模块",
-        _ => "模块"
     };
 
     public static PartAffix PickBetterAffix(PartAffix a, PartAffix b)
@@ -270,6 +249,28 @@ public sealed class TractorPartInstance
     }
 
     public int EffectiveWeight => Mathf.Max(0, Def.Weight - (Affix == PartAffix.Lightweight ? 1 : 0));
+    public int EffectiveTowCapacity => 16 + (Tier - 1) * 4 + (Affix == PartAffix.Lightweight ? 2 : 0);
+    public float EffectiveBonusHp => ScaleVital(Def.BonusHp);
+    public float EffectiveBonusShield => ScaleVital(Def.BonusShield);
+
+    private float DamageMul => PartScaling.GetTierStatMul(Tier) *
+        (Affix == PartAffix.Overclocked ? PartScaling.OverclockedOutputMul : 1f);
+    private float RateMul => PartScaling.GetTierFireRateMul(Tier) *
+        (Affix == PartAffix.Overclocked ? PartScaling.OverclockedRateMul : 1f);
+
+    public float EffectiveAutoDamage => Def.AutoBaseDamage * DamageMul;
+    public float EffectiveAutoFireInterval => Mathf.Max(0.08f, Def.AutoFireInterval / RateMul);
+    public float EffectiveManualDamage => Def.ManualDamage * DamageMul;
+    public float EffectiveManualCooldown => Mathf.Max(0.10f, Def.ManualCooldown / RateMul);
+    public float EffectiveManualSplashRadius => Def.ManualSplashRadius * (1f + (Tier - 1) * 0.08f);
+
+    private float ScaleVital(float baseValue)
+    {
+        float scale = PartScaling.GetTierStatMul(Tier);
+        if (baseValue <= 0f)
+            return Affix == PartAffix.Reinforced ? 24f * scale : 0f;
+        return baseValue * scale * (Affix == PartAffix.Reinforced ? 1.25f : 1f);
+    }
 
     public int EffectivePowerDraw
     {
@@ -331,7 +332,7 @@ public sealed class MountModuleInstance
         }
 
         float raw = Def.PowerDelta * PartScaling.GetTierPowerMul(Tier) * (1f + hullGeneratorBonus);
-        if (Affix == PartAffix.Overclocked) raw *= 1.18f;
+        if (Affix == PartAffix.Overclocked) raw *= PartScaling.OverclockedOutputMul;
         int val = Mathf.RoundToInt(raw);
         if (Affix == PartAffix.Efficient) val += 1;
         return val;
@@ -361,7 +362,7 @@ public sealed class MountModuleInstance
         get
         {
             float dmg = Def.BaseDamage * PartScaling.GetTierStatMul(Tier);
-            if (Affix == PartAffix.Overclocked) dmg *= 1.18f;
+            if (Affix == PartAffix.Overclocked) dmg *= PartScaling.OverclockedOutputMul;
             return dmg;
         }
     }
@@ -371,7 +372,7 @@ public sealed class MountModuleInstance
         get
         {
             float rateMul = PartScaling.GetTierFireRateMul(Tier);
-            if (Affix == PartAffix.Overclocked) rateMul *= 1.10f;
+            if (Affix == PartAffix.Overclocked) rateMul *= PartScaling.OverclockedRateMul;
             return Mathf.Max(0.07f, Def.FireInterval / rateMul);
         }
     }
@@ -403,6 +404,12 @@ public sealed class MountModuleInstance
         : 0;
 
     public float EffectiveMagnetBonus => Def.MagnetBonus * (1f + (Tier - 1) * 0.45f);
+    public float EffectiveAuraFireRateBonus => Def.AuraFireRateBonus * (1f + (Tier - 1) * 0.4f);
+    public float EffectiveAuraHealPerSec => Def.AuraHealPerSec * PartScaling.GetTierStatMul(Tier);
+    public float EffectiveAuraShieldRegenBonus => Def.AuraShieldRegenBonus * PartScaling.GetTierStatMul(Tier);
+    public int EffectiveAuraElementLevel => Def.AuraElementLevel > 0
+        ? Def.AuraElementLevel + (Tier >= 3 ? 1 : 0)
+        : 0;
 
     public int SellPrice => PartScaling.GetSellPrice(Def.BaseBuyCost, Tier, Affix);
 
@@ -435,6 +442,14 @@ public sealed class CarriageHullInstance
     }
 
     public int EffectiveWeight => Mathf.Max(1, Def.Weight - (Affix == PartAffix.Lightweight ? 1 : 0));
+    public float EffectiveRamDamage => Def.RamDamage * PartScaling.GetTierStatMul(Tier);
+    public float EffectiveWeaponDamageBonus => Def.WeaponDamageBonus * (1f + (Tier - 1) * 0.4f)
+        + (Affix == PartAffix.Overclocked ? PartScaling.OverclockedHullWeaponBonus : 0f);
+    private float UtilityMul => 1f + (Tier - 1) * 0.35f;
+    public float EffectiveGeneratorOutputBonus => Def.GeneratorOutputBonus * UtilityMul;
+    public float EffectiveSupportBonus => Def.SupportBonusMul * UtilityMul;
+    public float EffectiveNeighborFireRateAura => Def.NeighborFireRateAura * UtilityMul;
+    public float EffectiveNeighborHealAura => Def.NeighborHealAura * PartScaling.GetTierStatMul(Tier);
 
     public float EffectiveMaxHp
     {

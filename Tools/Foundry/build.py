@@ -1,4 +1,4 @@
-"""Run with blender -b --factory-startup -P Tools/Foundry/build.py -- [--only hull|module] [--proof PATH]."""
+"""Run with blender -b --factory-startup -P Tools/Foundry/build.py -- [--only hull|module|device|catalog] [--proof PATH]."""
 import argparse
 import json
 import sys
@@ -16,30 +16,34 @@ from menu_sprite_stack_baker import write_png
 import forge
 import press
 import rolling_stock as stock
+import equipment
+import devices
 
 SPRITES = ROOT/'Assets/Sprites/Prerendered'
 MODELS = ROOT/'Assets/Models/Foundry'
 MANIFEST = SPRITES/'prerender_manifest.json'
 SIZES = {'hull':208,'module':160,'scrap':56}
 DENSITY = .264
+KITS = {'module':equipment, 'device':devices}
 
 
 def make_collections(kind):
     forge.setup()
-    if kind=='module':
-        import equipment
-        keys = list(equipment.MODULES)
+    kit = KITS.get(kind)
+    if kit:
+        keys = list(kit.MODULES)
     else:
         keys = list(stock.HULLS)+['scrap_pile']
     for i,key in enumerate(keys):
-        forge.begin(key,((i%3-1)*7,(i//3-1)*6,0))
+        offset = ((i-.5)*4,0,0) if kind=='device' else ((i%3-1)*7,(i//3-1)*6,0)
+        forge.begin(key,offset)
         if key=='scrap_pile': stock.salvage()
-        elif kind=='module': equipment.build(key)
+        elif kit: kit.build(key)
         elif key=='ram_t1': stock.tractor()
         else: stock.carriage(key)
         col = forge.finish()
-        if kind=='module':
-            col['outlet'] = equipment.MODULES[key]
+        if kit:
+            col['outlet'] = kit.MODULES[key]
         elif key in stock.HULLS:
             x,z,*_ = stock.HULLS[key]
             col['socket'] = (x,0.,z)
@@ -77,18 +81,18 @@ def entry(key,kind):
 
 
 def catalog():
-    import equipment
+    modules = equipment.MODULES | devices.MODULES
     data = json.loads(MANIFEST.read_text(encoding='utf8'))
     data['vehicles']={}
     base=dict(pixel_art=True,directions=32,anim_frames=1,cols=8,rows=12,tiers=3,
               camera_tilt_deg=38,world_scale=DENSITY)
-    for key in dict.fromkeys([*stock.HULLS,*equipment.MODULES]):
+    for key in dict.fromkeys([*stock.HULLS,*modules]):
         carrier = key if key in stock.HULLS else ('car_gun_t1' if key.startswith('car_') else 'ram_t1')
         x,z,length,w,radius = stock.HULLS[carrier]
         node = dict(**base,chassis=entry(carrier,'hull'),collision_radius=radius,
                     hitch_x=length,hitch_z=.52,pivot_x=x,pivot_y=0,pivot_z=z)
-        if key in equipment.MODULES:
-            tip,height = equipment.MODULES[key]
+        if key in modules:
+            tip,height = modules[key]
             node['turret']=dict(**entry(key,'module'),outlet_x=tip,outlet_z=height)
         data['vehicles'][key]=node
     data['scrap_pile']=dict(pixel_art=True,directions=4,cols=4,rows=1,camera_tilt_deg=38,
@@ -98,12 +102,12 @@ def catalog():
 
 if __name__=='__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--only',choices=('hull','module','catalog'))
+    parser.add_argument('--only',choices=('hull',*KITS,'catalog'))
     parser.add_argument('--proof',type=Path)
     parser.add_argument('--from-blend',action='store_true')
     parser.add_argument('--key',nargs='+')
     opts = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
-    for kind in ('hull','module'):
+    for kind in ('hull',*KITS):
         if opts.only and kind!=opts.only: continue
         model = MODELS/f'{kind}.blend'
         if opts.from_blend:
@@ -114,5 +118,5 @@ if __name__=='__main__':
             if not opts.proof:
                 bpy.ops.wm.save_as_mainfile(filepath=str(model),compress=True)
         for key in keys:
-            if not opts.key or key in opts.key: bake(key,kind,opts.proof)
-    if not opts.proof and opts.only in (None,'catalog'): catalog()
+            if not opts.key or key in opts.key: bake(key,'module' if kind in KITS else kind,opts.proof)
+    if not opts.proof and opts.only in (None,'device','catalog'): catalog()

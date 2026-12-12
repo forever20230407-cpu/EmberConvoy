@@ -43,6 +43,9 @@ public partial class ConvoyWorldRenderer : Node2D
     private readonly List<SpriteDrawCommand> _drawQueue = new(384);
     private readonly List<SocketDrawEntry> _socketSortBuffer = new(4);
     private readonly Vector2[] _corridorQuad = new Vector2[4];
+    private readonly Color[] _lampColors = new Color[4];
+
+    public float ShopLight { get; set; }
 
     private Rect2 _cullRect;
     private float _elapsedTime;
@@ -123,6 +126,7 @@ public partial class ConvoyWorldRenderer : Node2D
                     cmd.VisualSlipAngle);
             }
         }
+        if (ShopLight > 0f) DrawDriftingDust();
     }
 
     private void BuildSortedQueue()
@@ -330,9 +334,70 @@ public partial class ConvoyWorldRenderer : Node2D
 
     private void DrawGroundOverlays()
     {
+        if (ShopLight > 0f)
+        {
+            DrawParkingLights();
+            return;
+        }
         DrawChargerTelegraphs();
         DrawSupportAuraLinks();
         DrawWhipCrushArcs();
+    }
+
+    private void DrawParkingLights()
+    {
+        if (_units.Count == 0 || !_library.Vehicles.TryGetValue(_units[0].ChassisAssetKey, out var cab) ||
+            !_library.Vehicles.TryGetValue(_units[^1].ChassisAssetKey, out var tail)) return;
+        var first = _units[0];
+        var last = _units[^1];
+        float strength = ShopLight * (.97f + .03f * Mathf.Sin(_elapsedTime * 3.3f));
+        for (int side = -1; side <= 1; side += 2)
+        {
+            // 与 Foundry/rolling_stock.py 的车灯、后挂钩保持同一投影。
+            Vector2 lamp = first.Position + Vector2.Up * first.BounceZ +
+                SpriteAssetLibrary.ProjectLocal(first, cab, 2.322f, side * 1.03f, 1.232f);
+            DrawBeam(lamp, 62f, 14f, .10f * strength);
+            DrawBeam(lamp, 42f, 8f, .15f * strength);
+            DrawBeam(lamp, 18f, 4f, .20f * strength);
+            Vector2 red = last.Position + Vector2.Up * last.BounceZ +
+                SpriteAssetLibrary.ProjectLocal(last, tail, -tail.HitchX, side * .72f, .78f);
+            for (int i = 1; i <= 16; i++)
+            {
+                float falloff = 1f - i / 17f;
+                DrawCircle(red, .42f * i, new Color(.94f, .20f, .05f, .046f * strength * falloff));
+                DrawCircle(lamp, .32f * i, new Color(.99f, .78f, .41f, .041f * strength * falloff));
+            }
+        }
+    }
+
+    private void DrawBeam(Vector2 lamp, float length, float width, float alpha)
+    {
+        _corridorQuad[0] = lamp + Vector2.Up * 1.25f;
+        _corridorQuad[1] = lamp + new Vector2(length, -width + 3f);
+        _corridorQuad[2] = lamp + new Vector2(length, width + 3f);
+        _corridorQuad[3] = lamp + Vector2.Down * 1.25f;
+        _lampColors[0] = _lampColors[3] = new Color(.99f, .81f, .53f, alpha);
+        _lampColors[1] = _lampColors[2] = new Color(.95f, .67f, .34f, 0f);
+        DrawPolygon(_corridorQuad, _lampColors);
+    }
+
+    private void DrawDriftingDust()
+    {
+        if (_units.Count == 0) return;
+        Vector2 nose = _units[0].Position;
+        float width = nose.X - _units[^1].Position.X + 164f;
+        // 与场景风向一致，不消耗商店抽取所用的随机序列。
+        for (int i = 0; i < 54; i++)
+        {
+            float phase = Mathf.PosMod(i * .618034f + _elapsedTime * (.11f + .014f * (i % 5)), 1f);
+            float x = 82f - Mathf.PosMod(i * 107f + _elapsedTime * (3f + i % 8), width);
+            float y = Mathf.PosMod(i * 49f + _elapsedTime * (1.7f + i % 3), 85f) - 48f;
+            var offset = new Vector2(x, y + 1.4f * Mathf.Sin(phase * Mathf.Tau));
+            bool inLight = x > 20f && Mathf.Abs(y + 4f) < 13f;
+            float alpha = ShopLight * Mathf.Sin(phase * Mathf.Pi) * (inLight ? .54f : .24f);
+            DrawRect(new Rect2(nose + offset, new Vector2(i % 5 == 0 ? .61f : .33f, .31f)),
+                new Color(.98f, .77f, .50f, alpha));
+        }
     }
 
     private void DrawChargerTelegraphs()
@@ -654,7 +719,9 @@ public partial class ConvoyWorldRenderer : Node2D
             Vector2 dir = span.Length() > 0.5f ? span.Normalized() : -Vector2.FromAngle(prevAlive.Angle);
             Vector2 perp = dir.Orthogonal();
 
-            float gaugeScale = 0.95f + (currUnit.DisplayTier - 1) * 0.14f;
+            // 战斗远景加粗的车钩在整备特写里会遮住套筒。保持两端销轴坐标不变。
+            float detail = 1f - .46f * ShopLight;
+            float gaugeScale = (0.95f + (currUnit.DisplayTier - 1) * 0.14f) * detail;
             float sideSeparation = 2.1f * gaugeScale;
 
             DrawLine(rearPos + shadowOffset, frontPos + shadowOffset, ShadowColor, 5.4f * gaugeScale);
@@ -671,9 +738,9 @@ public partial class ConvoyWorldRenderer : Node2D
             DrawLine(rearPos + new Vector2(0f, -0.5f), frontPos + new Vector2(0f, -0.5f), brightSteel, 1.2f * gaugeScale);
 
             Vector2 sleeve = (rearPos + frontPos) * .5f;
-            DrawLine(sleeve - dir * 1.9f, sleeve + dir * 1.9f, darkMetal, 6.7f * gaugeScale);
-            DrawLine(sleeve - dir * 1.6f, sleeve + dir * 1.6f, new Color("89513a"), 5.5f * gaugeScale);
-            DrawLine(sleeve - perp * 2.6f, sleeve + perp * 2.6f, brightSteel, 1f);
+            DrawLine(sleeve - dir * (1.9f * detail), sleeve + dir * (1.9f * detail), darkMetal, 6.7f * gaugeScale);
+            DrawLine(sleeve - dir * (1.6f * detail), sleeve + dir * (1.6f * detail), new Color("89513a"), 5.5f * gaugeScale);
+            DrawLine(sleeve - perp * (2.6f * detail), sleeve + perp * (2.6f * detail), brightSteel, detail);
             DrawCircle(rearPos, 3.6f * gaugeScale, darkMetal);
             DrawCircle(rearPos, 2.4f * gaugeScale, brightSteel);
             DrawCircle(frontPos, 3.2f * gaugeScale, darkMetal);
@@ -836,6 +903,11 @@ public partial class ConvoyWorldRenderer : Node2D
 
     private Color GetUnitTint(ConvoyUnit unit)
     {
+        if (ShopLight > 0f)
+        {
+            float glow = unit.MergeGlowTimer;
+            return new Color(1.04f + glow * .44f, 1f + glow * .22f, .94f - glow * .12f);
+        }
         if (unit.HitFlashTimer > 0f)
         {
             return new Color(2.1f, 1.5f, 1.5f, 1f);

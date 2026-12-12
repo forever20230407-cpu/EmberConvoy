@@ -158,6 +158,19 @@ public partial class CameraRig : Camera2D
     }
 
     /// <summary>
+    /// 横向停靠时让车轴落在整备区。留出两端车身和车灯的空间，短车队以美术像素的约两倍显示。
+    /// </summary>
+    public (Vector2 Position, float Zoom) ComputeShopPose(Vector2 lead, Vector2 tail)
+    {
+        Vector2 viewport = GetViewportRect().Size;
+        float span = Mathf.Abs(lead.X - tail.X) + 42f;
+        float zoom = Mathf.Clamp((viewport.X - 140f) / span, .5f, 6.4f);
+        float axleY = 235f + (viewport.Y - 720f) * .45f;
+        Vector2 center = (lead + tail) * .5f + Vector2.Down * ((viewport.Y * .5f - axleY) / zoom);
+        return (center, zoom);
+    }
+
+    /// <summary>
     /// 以演出机位直接驱动相机基准位置与缩放，同时保留并推进屏幕震动与定向冲击。
     /// </summary>
     public void ApplyCinematicPose(Vector2 basePosition, float baseZoom, float deltaTime)

@@ -11,8 +11,10 @@ namespace ConvoyArena.Convoy;
 /// 车队总控：驱动主车驾驶物理（受底盘与总载重影响）、电力超频网络、邻厢支援光环、
 /// 备件仓库管理、零件自由组装、随机重组与二合一升阶。
 /// </summary>
-public sealed class ConvoyController
+public sealed partial class ConvoyController
 {
+    internal const float ParkedModuleAngle = -.29f;
+
     public List<ConvoyUnit> Units { get; } = new(8);
     public List<SpareItem> SpareParts { get; } = new(GameConfig.MaxSpareItems);
     public BreadcrumbTrail Trail { get; } = new(2048, 3.5f);
@@ -31,7 +33,7 @@ public sealed class ConvoyController
     public float GlobalPowerNitroRegenBonus { get; private set; }
 
     public int TotalConvoyWeight { get; private set; }
-    public int TowCapacity => MainTractor?.TowCapacity ?? 12;
+    public int TowCapacity => (MainTractor?.TowCapacity ?? 12) + (Run.Has(RigId.LongHaul) ? 6 : 0);
     public int MaxCarriages => MainTractor?.MaxCarriages ?? GameConfig.MaxCarriages;
     public bool IsOverweight => TotalConvoyWeight > TowCapacity;
     public float WeightSpeedFactor { get; private set; } = 1f;
@@ -62,6 +64,7 @@ public sealed class ConvoyController
     /// </summary>
     public void ResetNewRun()
     {
+        Run.Reset();
         Units.Clear();
         SpareParts.Clear();
         _prevWheels.Clear();
@@ -83,13 +86,13 @@ public sealed class ConvoyController
         starterCarriage.RebuildDerivedStats(resetVitals: true);
         Units.Add(starterCarriage);
 
-        PrepareForWaveStart();
+        PositionForService();
     }
 
     /// <summary>
-    /// 将全车队恢复满状态并在竞技场中央面朝北方整齐列队。
+    /// 恢复全车队，并从同一个起点、方向铺设车身及循迹路径。新局默认在场地中央朝北。
     /// </summary>
-    public void PrepareForWaveStart()
+    public void PositionForService(Vector2 origin = default, float heading = -Mathf.Pi * 0.5f)
     {
         _prevWheels.Clear();
         NitroFuel = 100f;
@@ -98,37 +101,53 @@ public sealed class ConvoyController
         _driftDelta = 0f;
         _wallHitCooldown = 0f;
 
-        RefreshFormation(resetVitals: true);
+        foreach (var unit in Units) unit.RestoreForNextWave();
+        RecalculateSpacingTargets(snapImmediately: true);
+        RecalculatePowerAndSupportNetwork();
 
         float cruise = (MainTractor?.CruiseSpeed ?? GameConfig.BaseCruiseSpeed) * WeightSpeedFactor;
         _forwardSpeed = cruise;
 
-        float northAngle = -Mathf.Pi * 0.5f;
-        Vector2 forwardDir = Vector2.FromAngle(northAngle);
+        Vector2 forwardDir = Vector2.FromAngle(heading);
         LeadVelocity = forwardDir * _forwardSpeed;
 
-        Trail.Reset(Vector2.Zero, northAngle, 520f);
-        RecalculateSpacingTargets(snapImmediately: true);
+        Trail.Reset(origin, heading, 520f);
 
         foreach (ConvoyUnit unit in Units)
         {
-            unit.RestoreForNextWave();
-            unit.Angle = northAngle;
+            unit.Angle = heading;
             unit.VisualSlipAngle = 0f;
-            unit.TurretAngle = northAngle;
-            unit.Position = -forwardDir * unit.CurrentTrailDist;
+            unit.TurretAngle = heading;
+            unit.TurretRecoil = 0f;
+            unit.MergeGlowTimer = 0f;
+            unit.Position = origin - forwardDir * unit.CurrentTrailDist;
             unit.Velocity = LeadVelocity;
             unit.ActualSpeed = _forwardSpeed;
-            for (int m = 0; m < unit.MountedModules.Length; m++)
-            {
-                if (unit.MountedModules[m] is { } mod)
-                {
-                    mod.TurretAngle = northAngle;
-                }
-            }
+            foreach (var mod in unit.MountedModules)
+                if (mod != null) mod.TurretAngle = heading;
         }
+    }
 
-        RecalculatePowerAndSupportNetwork();
+    /// <summary>
+    /// 改装操作会重算每节车的循迹距离。停车时直接按该距离排开，避免推进驾驶、产铁或冷却。
+    /// </summary>
+    public void StepParkedFormation(Vector2 origin, float dt, float aimBlend)
+    {
+        LeadVelocity = Vector2.Zero;
+        foreach (ConvoyUnit unit in Units)
+        {
+            unit.Position = origin - Vector2.Right * unit.CurrentTrailDist;
+            unit.Velocity = Vector2.Zero;
+            unit.ActualSpeed = 0f;
+            unit.TurretAngle = -.16f * aimBlend;
+            foreach (var module in unit.MountedModules)
+                if (module != null) module.TurretAngle = ParkedModuleAngle * aimBlend;
+
+            // 放大的整备镜头下，升阶只让悬挂轻压回弹一次。
+            unit.MergeGlowTimer = Mathf.Max(0f, unit.MergeGlowTimer - 2.4f * dt);
+            unit.BounceZ = 1.25f * Mathf.Sin(unit.MergeGlowTimer * Mathf.Pi);
+            unit.BounceVelZ = 0f;
+        }
     }
 
     /// <summary>
@@ -147,14 +166,16 @@ public sealed class ConvoyController
 
         ConvoyUnit lead = Units[0];
         _wallHitCooldown = Mathf.Max(0f, _wallHitCooldown - deltaTime);
+        IsNitroActive = nitroHeld && NitroFuel > 1f;
         RecalculatePowerAndSupportNetwork();
-        UpdateNitroAndSteering(lead, moveInput, nitroHeld, deltaTime);
+        UpdateNitroAndSteering(lead, moveInput, deltaTime);
         MoveAndSlideLeadUnit(lead, moveInput, arena, deltaTime);
         RecordLeadTrailState(lead);
 
         RecalculateSpacingTargets(snapImmediately: false);
         FollowLeadTrail(lead, arena, deltaTime);
         UpdateUnitTimersAndPassives(deltaTime);
+        StepRigs(deltaTime);
         EmitTireTracks(decals, deltaTime);
     }
 
@@ -366,6 +387,19 @@ public sealed class ConvoyController
 
         switch (offer.Kind)
         {
+            case ShopOfferKind.Rig:
+                if (offer.Rig is not { } rig || Run.Has(rig.Id))
+                {
+                    reason = "已装配同款";
+                    return false;
+                }
+                if (rig.Id == RigId.Escort && CarriageCount < 3)
+                {
+                    reason = "押运需要至少三节车厢";
+                    return false;
+                }
+                return true;
+
             case ShopOfferKind.TractorPart:
                 return true; // 始终可装入主车（旧件入备件库或自动折现回收）
 
@@ -416,6 +450,7 @@ public sealed class ConvoyController
 
         bool succeeded = offer.Kind switch
         {
+            ShopOfferKind.Rig => InstallRig(offer.Rig!, out message),
             ShopOfferKind.TractorPart => CompleteBuyTractorPart(offer.TractorPart!, offer.Tier, offer.Affix, out message, out fused),
             ShopOfferKind.CarriageHull => CompleteBuyCarriageHull(offer.CarriageHull!, offer.Tier, offer.Affix, out message, out fused),
             ShopOfferKind.MountModule => CompleteBuyMountModule(offer.MountModule!, offer.Tier, offer.Affix, preferredCarriageIndex, out message, out fused),
@@ -1302,9 +1337,10 @@ public sealed class ConvoyController
 
     public void RecalculatePowerAndSupportNetwork()
     {
-        int powerOut = 0;
+        int powerOut = (Run.Has(RigId.Battery) ? 6 : 0) - (Run.Has(RigId.Blackout) ? 4 : 0);
         int powerDemand = 0;
-        int totalWeight = 0;
+        int totalWeight = Run.Has(RigId.Freight) ? 9 : 0;
+        int intact = 0;
 
         for (int i = 0; i < Units.Count; i++)
         {
@@ -1317,9 +1353,10 @@ public sealed class ConvoyController
 
             powerOut += unit.PowerOutput;
             powerDemand += unit.PowerDraw;
+            if (!unit.IsMainTractor) intact++;
         }
 
-        TotalPowerOutput = powerOut;
+        TotalPowerOutput = powerOut = Math.Max(0, powerOut);
         TotalPowerDemand = powerDemand;
         TotalConvoyWeight = totalWeight;
 
@@ -1345,7 +1382,7 @@ public sealed class ConvoyController
             float surplusBonus = Mathf.Min(
                 GameConfig.PowerSurplusMaxFireRateBonus,
                 surplus * GameConfig.PowerSurplusFireRatePerUnit);
-            GlobalPowerFireRateMul = 1f + surplusBonus;
+            GlobalPowerFireRateMul = Run.Has(RigId.Rectifier) ? 1f : 1f + surplusBonus;
             GlobalPowerNitroRegenBonus = surplus * GameConfig.PowerSurplusNitroRegenPerUnit;
         }
         else
@@ -1380,8 +1417,7 @@ public sealed class ConvoyController
 
             if (unit.HasActiveGenerator && !IsPowerDeficit)
             {
-                unit.IsPowerLinked = true;
-                unit.BuffFireRateMul += GameConfig.PowerDirectLinkBonus;
+                ApplyDirectPowerLink(unit);
 
                 ConvoyUnit? prev = FindAdjacentAlive(Units, i, -1);
                 ConvoyUnit? next = FindAdjacentAlive(Units, i, +1);
@@ -1391,14 +1427,15 @@ public sealed class ConvoyController
 
             if (unit.LocalAuraFireRateBonus > 0f || unit.LocalAuraHealPerSec > 0f || unit.LocalAuraShieldRegenBonus > 0f)
             {
-                unit.BuffFireRateMul += unit.LocalAuraFireRateBonus * 0.65f;
-                unit.BuffHealPerSec += unit.LocalAuraHealPerSec * 0.65f;
-                unit.BuffShieldRegenBonus += unit.LocalAuraShieldRegenBonus * 0.65f;
+                unit.BuffFireRateMul += unit.LocalAuraFireRateBonus * PartScaling.SelfAuraMul;
+                unit.BuffHealPerSec += unit.LocalAuraHealPerSec * PartScaling.SelfAuraMul;
+                unit.BuffShieldRegenBonus += unit.LocalAuraShieldRegenBonus * PartScaling.SelfAuraMul;
 
                 ApplySupportAuraToNeighbor(unit, FindAdjacentAlive(Units, i, -1));
                 ApplySupportAuraToNeighbor(unit, FindAdjacentAlive(Units, i, +1));
             }
         }
+        ApplyRigs(intact);
     }
 
     private static void ApplyDirectPowerLink(ConvoyUnit? neighbor)
@@ -1437,15 +1474,14 @@ public sealed class ConvoyController
 
     // ==================== 驾驶、循迹与被动更新 ====================
 
-    private void UpdateNitroAndSteering(ConvoyUnit lead, Vector2 moveInput, bool nitroHeld, float deltaTime)
+    private void UpdateNitroAndSteering(ConvoyUnit lead, Vector2 moveInput, float deltaTime)
     {
-        IsNitroActive = nitroHeld && NitroFuel > 1f;
-        float burnRate = GameConfig.NitroBurnPerSec * lead.NitroBurnMul;
+        float burnRate = GameConfig.NitroBurnPerSec * lead.NitroBurnMul + (Run.Has(RigId.Surge) ? 8f : 0f);
         float regenRate = GameConfig.NitroRegenPerSec + GlobalPowerNitroRegenBonus;
         float fuelRate = IsNitroActive ? -burnRate : regenRate;
         NitroFuel = Mathf.Clamp(NitroFuel + fuelRate * deltaTime, 0f, 100f);
 
-        float baseTurn = lead.TurnRate * WeightSpeedFactor;
+        float baseTurn = lead.TurnRate * WeightSpeedFactor * (Run.Has(RigId.Flywheel) ? 1.2f : 1f);
         float turnRate = IsNitroActive ? baseTurn * 0.84f : baseTurn;
         _driftDelta = 0f;
 
@@ -1464,7 +1500,8 @@ public sealed class ConvoyController
         lead.VisualSlipAngle = Mathf.Lerp(lead.VisualSlipAngle, targetSlip, 1f - Mathf.Exp(-16f * deltaTime));
         if (_drifting)
         {
-            NitroFuel = Mathf.Min(100f, NitroFuel + GameConfig.DriftNitroGainPerSec * lead.DriftNitroMul * deltaTime);
+            float gain = GameConfig.DriftNitroGainPerSec * lead.DriftNitroMul * (Run.Has(RigId.Flywheel) ? 2f : 1f);
+            AddNitro(gain * deltaTime);
         }
 
         float cruise = lead.CruiseSpeed * WeightSpeedFactor;
@@ -1606,7 +1643,7 @@ public sealed class ConvoyController
 
         float spacingBlend = 1f - Mathf.Exp(-7.5f * deltaTime);
         float whipBlend = 1f - Mathf.Exp(-6.5f * deltaTime);
-        const float whipAmp = 14f;
+        float whipAmp = Run.Has(RigId.Pendulum) ? 28f : 14f;
         float targetWhipMax = _drifting ? -Mathf.Sign(_driftDelta) * whipAmp : 0f;
         float maxFollowerSpeed = Mathf.Max(lead.CruiseSpeed * 2.8f, 460f);
 
@@ -1718,8 +1755,7 @@ public sealed class ConvoyController
             if (unit.ScrapGenTimer <= 0f)
             {
                 unit.ScrapGenTimer = unit.TractorScrapGenInterval;
-                Scrap += unit.TractorScrapGenAmount;
-                OnEngineerScrapGenerated?.Invoke(unit.Position, unit.TractorScrapGenAmount);
+                GenerateScrap(unit.Position, unit.TractorScrapGenAmount);
             }
         }
 
@@ -1740,8 +1776,7 @@ public sealed class ConvoyController
                 if (mod.ScrapGenTimer <= 0f)
                 {
                     mod.ScrapGenTimer = mod.Def.ScrapGenInterval;
-                    Scrap += scrapAmt;
-                    OnEngineerScrapGenerated?.Invoke(unit.Position, scrapAmt);
+                    GenerateScrap(unit.Position, scrapAmt);
                 }
             }
         }

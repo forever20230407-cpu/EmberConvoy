@@ -186,6 +186,9 @@ public static class WeaponConfig
 {
     private static readonly Dictionary<WeaponPattern, WeaponFireSpec> AutoWeapons = new()
     {
+        // 轨迹和邻厢脉冲由战斗系统按车队位置结算，不套用默认的霰弹弹道。
+        [WeaponPattern.CinderDrum] = new(),
+        [WeaponPattern.InductionCoil] = new(),
         // ==================== 霰弹 / 近防武器 ====================
         [WeaponPattern.MainFlak] = new WeaponFireSpec
         {

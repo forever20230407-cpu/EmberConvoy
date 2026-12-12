@@ -111,6 +111,23 @@ public partial class SoundSystem : Node2D
 
     public void SetMusicPaused(bool paused) => _musicPlayer.StreamPaused = paused;
 
+    // 战斗余响随遮光退去，不动全局音量，也不影响结算声和后续装配音效。
+    public void FadeOutCombat()
+    {
+        void Fade(AudioStreamPlayer2D[] players)
+        {
+            foreach (var player in players)
+            {
+                if (!player.Playing) continue;
+                var tween = player.CreateTween();
+                tween.TweenProperty(player, "volume_db", -60f, .36).SetTrans(Tween.TransitionType.Quad);
+                tween.TweenCallback(Callable.From(player.Stop));
+            }
+        }
+        Fade(_autoPlayers);
+        Fade(_combatPlayers);
+    }
+
     public void Play(SoundCue cue)
     {
         ulong now = Time.GetTicksMsec();
@@ -138,7 +155,7 @@ public partial class SoundSystem : Node2D
             WeaponPattern.TwinMachineGun => SoundCue.LightGun,
             WeaponPattern.GatlingFan => SoundCue.HeavyGun,
             WeaponPattern.LaserMissile => SoundCue.Missile,
-            WeaponPattern.ArcZap or WeaponPattern.EmpPulse => SoundCue.Electric,
+            WeaponPattern.ArcZap or WeaponPattern.EmpPulse or WeaponPattern.InductionCoil => SoundCue.Electric,
             WeaponPattern.PlasmaOverload or WeaponPattern.MedicBeam or WeaponPattern.BurnBeam
                 or WeaponPattern.PrismChain => SoundCue.Energy,
             _ => SoundCue.Cannon

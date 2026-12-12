@@ -10,7 +10,7 @@ using ConvoyArena.Enemies.Boss;
 namespace ConvoyArena.Core;
 
 /// <summary>
-/// 仅在调试运行 Main.tscn 并传入 -- --art-review &lt;绝对目录&gt; 时启用。
+/// 调试运行 Main.tscn 并传入 -- --art-review 或 -- --shop-review，后接输出目录的绝对路径。
 /// 固定随机种子、战斗步长，用真实商店、编队、战斗与首领演出生成可对照的实机帧。
 /// </summary>
 public partial class GameRoot
@@ -19,11 +19,37 @@ public partial class GameRoot
     private string _reviewDirectory = "";
     private IEnumerator<string>? _reviewFrames;
     private int _reviewWait;
+    private float _reviewDelay;
 
     private void ArtReviewStart()
     {
         string[] args = OS.GetCmdlineUserArgs();
-        int flag = Array.IndexOf(args, "--art-review");
+        if (Array.IndexOf(args, "--rig-test") >= 0 || Array.IndexOf(args, "--route-test") >= 0)
+        {
+            GD.Seed(0xec07);
+            _sfx.Muted = true;
+            _camera.ShakeEnabled = false;
+            try
+            {
+                if (Array.IndexOf(args, "--rig-test") >= 0)
+                {
+                    ReviewRigCombat();
+                    ReviewRigSupply();
+                }
+                if (Array.IndexOf(args, "--route-test") >= 0) ReviewRoutes();
+                GD.Print("[RigTest] PASS");
+                GetTree().Quit();
+            }
+            catch (Exception ex)
+            {
+                GD.PrintErr($"[RigTest] FAIL {ex}");
+                GetTree().Quit(1);
+            }
+            return;
+        }
+        int flag = Array.IndexOf(args, "--shop-review");
+        bool shopOnly = flag >= 0;
+        if (!shopOnly) flag = Array.IndexOf(args, "--art-review");
         if (flag < 0) return;
         if (flag + 1 >= args.Length || !Path.IsPathFullyQualified(args[flag + 1]))
         {
@@ -34,7 +60,7 @@ public partial class GameRoot
 
         GD.Seed(0xEC07);
         _reviewDirectory = args[flag + 1];
-        _reviewFrames = ReviewScenes().GetEnumerator();
+        _reviewFrames = (shopOnly ? ReviewShop() : ReviewScenes()).GetEnumerator();
         _isPaused = true; // 每张截图之间单独推进所需的模拟步，避免不同渲染帧率影响测试。
         _sfx.Muted = true;
         _camera.ShakeEnabled = false;
@@ -47,15 +73,24 @@ public partial class GameRoot
         if (_reviewFrames == null) return;
         try
         {
+            if (_reviewDelay > 0f)
+            {
+                _reviewDelay -= Mathf.Min(.05f, (float)GetProcessDeltaTime());
+                return;
+            }
+            // 空步骤只等待界面布局刷新，供下一个真实点击使用。
             if (_reviewWait > 0)
             {
                 if (--_reviewWait > 0) return;
-                using Image frame = GetViewport().GetTexture().GetImage();
-                ReviewAssert(frame.GetSize() == new Vector2I(1280, 720), $"viewport {frame.GetSize()}");
-                string path = Path.Combine(_reviewDirectory, _reviewFrames.Current + ".png");
-                ReviewAssert(frame.SavePng(path) == Error.Ok, $"save {path}");
-                GD.Print($"[ArtReview] {_reviewFrames.Current}  zoom={_camera.CurrentZoomScalar:F2}" +
-                         $"  units={_convoy.Units.Count}  enemies={_enemies.ActiveCount}  boss={_boss?.State}");
+                if (_reviewFrames.Current is { Length: > 0 } name)
+                {
+                    using Image frame = GetViewport().GetTexture().GetImage();
+                    ReviewAssert(frame.GetSize() == GetWindow().Size, $"viewport {frame.GetSize()}");
+                    string path = Path.Combine(_reviewDirectory, name + ".png");
+                    ReviewAssert(frame.SavePng(path) == Error.Ok, $"save {path}");
+                    GD.Print($"[ArtReview] {name}  size={frame.GetSize()}  zoom={_camera.CurrentZoomScalar:F2}" +
+                             $"  units={_convoy.Units.Count}  enemies={_enemies.ActiveCount}  boss={_boss?.State}");
+                }
             }
             if (_reviewFrames.MoveNext())
             {
@@ -119,10 +154,13 @@ public partial class GameRoot
 
         StartNewRun(5);
         EnterShopAfterWave();
+        SettleReviewShop();
         _convoy.Scrap = 620;
         ReviewBuy(PartCatalog.DefaultStarterHullId);
         ReviewBuy(PartCatalog.DefaultStarterModuleId);
         _shopUi.Refresh(_currentWave, _shopModel, _convoy);
+        SettleReviewShop();
+        _reviewDelay = 1.5f; // 等待视图中的结算数字和入场动画结束。
         yield return "05-shop-before";
         HandleShopFuse(FusionTargetKind.CarriageHull, PartCatalog.DefaultStarterHullId, 1);
         HandleShopFuse(FusionTargetKind.MountModule, PartCatalog.DefaultStarterModuleId, 1);
@@ -131,6 +169,8 @@ public partial class GameRoot
         ReviewAssert(flatbed.Hull?.Tier == 2 && flatbed.MountedModules[0]?.Tier == 2 &&
                      _convoy.Units[0].TractorTurret?.Tier == 2, "hull / module / tractor fusion");
         _shopUi.Refresh(_currentWave, _shopModel, _convoy);
+        SettleReviewShop();
+        _reviewDelay = .7f;
         yield return "06-shop-fused";
 
         ReviewBuy("hull_heavy_gunship", 3);
@@ -146,8 +186,11 @@ public partial class GameRoot
         ReviewBuy("mod_gatling");
         ReviewAssert(_convoy.Units.Count == 6 && _convoy.GetTotalFreeModuleSockets() == 0, "convoy loadout");
         _shopUi.Refresh(_currentWave, _shopModel, _convoy);
+        SettleReviewShop();
+        _reviewDelay = .7f;
         yield return "07-shop-mixed";
         HandleNextWaveClicked();
+        SettleReviewShop();
         ReviewDrive(133);
         ReviewFrameConvoy();
         yield return "08-convoy";
@@ -214,25 +257,26 @@ public partial class GameRoot
         ReviewAssert(placed && !fused && _convoy.Units[unit].MountedModules[0]?.Def.Id == expected, message);
     }
 
-    private void ReviewBuy(string id, int tier = 1)
+    private static ShopOffer ReviewOffer(string id, int tier = 1, PartAffix affix = PartAffix.None)
     {
-        int Price(int cost) => PartScaling.GetTierBuyCost(cost, tier, PartAffix.None);
-        ShopOffer offer;
+        int Price(int cost) => PartScaling.GetTierBuyCost(cost, tier, affix);
         if (id.StartsWith("hull_", StringComparison.Ordinal))
         {
             var hull = PartCatalog.GetCarriageHull(id);
-            offer = new ShopOffer { Kind = ShopOfferKind.CarriageHull, Tier = tier, CarriageHull = hull, Price = Price(hull.BaseBuyCost) };
+            return new ShopOffer { Kind = ShopOfferKind.CarriageHull, Tier = tier, Affix = affix, CarriageHull = hull, Price = Price(hull.BaseBuyCost) };
         }
-        else if (id.StartsWith("mod_", StringComparison.Ordinal))
+        if (id.StartsWith("mod_", StringComparison.Ordinal))
         {
             var mod = PartCatalog.GetMountModule(id);
-            offer = new ShopOffer { Kind = ShopOfferKind.MountModule, Tier = tier, MountModule = mod, Price = Price(mod.BaseBuyCost) };
+            return new ShopOffer { Kind = ShopOfferKind.MountModule, Tier = tier, Affix = affix, MountModule = mod, Price = Price(mod.BaseBuyCost) };
         }
-        else
-        {
-            var part = PartCatalog.GetTractorPart(id);
-            offer = new ShopOffer { Kind = ShopOfferKind.TractorPart, Tier = tier, TractorPart = part, Price = Price(part.BaseBuyCost) };
-        }
+        var part = PartCatalog.GetTractorPart(id);
+        return new ShopOffer { Kind = ShopOfferKind.TractorPart, Tier = tier, Affix = affix, TractorPart = part, Price = Price(part.BaseBuyCost) };
+    }
+
+    private void ReviewBuy(string id, int tier = 1)
+    {
+        ShopOffer offer = ReviewOffer(id, tier);
         bool bought = _convoy.TryBuyOffer(offer, -1, out string message, out _);
         ReviewAssert(bought, $"{id} {message}");
     }

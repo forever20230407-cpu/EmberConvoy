@@ -1,4 +1,5 @@
 using Godot;
+using ConvoyArena.Convoy;
 
 namespace ConvoyArena.Combat;
 
@@ -50,6 +51,7 @@ public sealed class ProjectileEntity
     public bool ApplyChainLightning;
     public bool Homing;
     public bool IsManualArtillery;
+    internal ManualSalvo? Salvo;
 
     public ProjectileKind Kind;
     public Vector2 StartPos;
@@ -69,6 +71,24 @@ public sealed class ProjectileEntity
     public float MineFuse;
     public bool IsBossRound => Kind is >= ProjectileKind.SiegeBio and <= ProjectileKind.SiegeMine;
     public Color Color;
+}
+
+// 一次扳机只创建一份回收额度。光束、并行弹和延迟命中的副弹共享；
+// 自动武器、灼烧、殉爆、雷链和尾厢回声从不携带它。
+internal sealed class ManualSalvo(ConvoyController convoy, float paid)
+{
+    public ConvoyController Convoy { get; } = convoy;
+    public float Remaining = paid * .8f;
+}
+
+internal struct Cinder
+{
+    public const float Lifetime = 3f;
+    public float Remaining, Radius, Damage;
+    public Vector2 Position;
+    public float Angle;
+    public bool Slow, Ignite, Chain;
+    public readonly float TriggerRadius => Radius * .6f;
 }
 
 /// <summary>

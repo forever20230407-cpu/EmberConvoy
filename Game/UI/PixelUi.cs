@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Godot;
-using ConvoyArena.Data;
 
 namespace ConvoyArena.UI;
 
@@ -34,7 +33,6 @@ public sealed class PixelUi
     public static readonly Color IonBright = Color.FromHtml("#A6F6FF");
     public static readonly Color FusionGold = Color.FromHtml("#FFD447");
     public static readonly Color AuraMint = Color.FromHtml("#42F5B8");
-    public static readonly Color GunLime = Color.FromHtml("#74E36B");
     public static readonly Color AlertCrimson = Color.FromHtml("#FF3E36");
     public static readonly Color AlertSoft = Color.FromHtml("#FF8A80");
 
@@ -88,29 +86,6 @@ public sealed class PixelUi
             _ => FusionGold
         };
     }
-
-    public static Color GetModuleCategoryColor(ModuleCategory category) => category switch
-    {
-        ModuleCategory.Weapon => GunLime,
-        ModuleCategory.Generator => FusionGold,
-        ModuleCategory.Support => AuraMint,
-        _ => IonCore
-    };
-
-    public static string GetModuleCategoryIconKey(ModuleCategory category) => category switch
-    {
-        ModuleCategory.Weapon => "icon_role_gun",
-        ModuleCategory.Generator => "icon_role_gen",
-        ModuleCategory.Support => "icon_role_sup",
-        _ => "icon_convoy"
-    };
-
-    public static string GetOfferIconKey(ShopOffer offer) => offer.Kind switch
-    {
-        ShopOfferKind.TractorPart => "icon_role_gun",
-        ShopOfferKind.CarriageHull => "icon_convoy",
-        _ => GetModuleCategoryIconKey(offer.MountModule!.Category)
-    };
 
     public Control CreateRootControl(string name, bool visible = false, bool passInput = false)
     {

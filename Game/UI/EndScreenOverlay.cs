@@ -1,7 +1,8 @@
 using System;
-using System.Collections.Generic;
 using Godot;
 using ConvoyArena.Convoy;
+using ConvoyArena.Data;
+using ConvoyArena.Rendering;
 
 namespace ConvoyArena.UI;
 
@@ -31,9 +32,14 @@ public partial class EndScreenOverlay : CanvasLayer
     private Label _goKillsLbl = null!;
     private Label _goFleetLbl = null!;
     private HBoxContainer _goChainRow = null!;
+    private HBoxContainer _modalRow = null!;
+    private PanelContainer _report = null!;
+    private VBoxContainer _reportBody = null!;
+    private SpriteAssetLibrary _assets = null!;
 
-    public void Initialize(PixelUi ui)
+    public void Initialize(PixelUi ui, SpriteAssetLibrary assets)
     {
+        _assets = assets;
         _ui = ui;
         Layer = 30;
         ProcessMode = ProcessModeEnum.Always;
@@ -57,8 +63,14 @@ public partial class EndScreenOverlay : CanvasLayer
             Visible = false
         });
 
+        _modalRow = PixelUi.AddChildNode(_modalCenter, PixelUi.CreateHBox(18));
         BuildPausePanel();
         BuildGameOverPanel();
+        _pausePanel.SizeFlagsVertical = _gameOverPanel.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        _report = PixelUi.AddChildNode(_modalRow,
+            _ui.CreatePanel("panel_armor_main", 28f, 18f, 16f, out _reportBody, separation: 8));
+        _report.CustomMinimumSize = new Vector2(472, 0);
+        _report.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -95,10 +107,59 @@ public partial class EndScreenOverlay : CanvasLayer
         _root.Visible = false;
     }
 
-    public void ShowPause(bool muted, bool shakeEnabled)
+    public void ShowPause(bool muted, bool shakeEnabled, ConvoyController fleet)
     {
         SetOverlayMode(showTitle: false, showPause: true, showGameOver: false);
+        BuildReport(fleet, false);
         UpdatePauseButtons(muted, shakeEnabled);
+    }
+
+    private void BuildReport(ConvoyController fleet, bool ended)
+    {
+        PixelUi.ClearChildren(_reportBody);
+        RunLoadout run = fleet.Run;
+        _reportBody.AddChild(_ui.CreateLabel(ended ? "最后的装车清单" : "随车清单", 18, PixelUi.EmberBright));
+        _reportBody.AddChild(_ui.CreateLabel(
+            $"本波拾荒 {run.Salvaged}/{run.SalvageLimit}   产铁 {run.Fabricated}/{RunLoadout.FactoryLimit}   手动开火 {run.ManualShots}",
+            14, PixelUi.TextSecondary));
+        _reportBody.AddChild(_ui.CreateLabel(
+            $"累计经营收入  +{run.Earnings + run.RamBounty + run.Fabricated} 废铁    ·    发电机、撞收及合约",
+            13, PixelUi.FusionGold));
+        _reportBody.AddChild(_ui.CreateHazardStrip(5f));
+        if (run.Owned.Count == 0)
+        {
+            _reportBody.AddChild(_ui.CreateLabel("通过一波后进站，可购买改装或为装备寻件", 14, PixelUi.TextSecondary));
+            return;
+        }
+
+        var list = PixelUi.AddChildNode(_reportBody, new GridContainer { Columns = 2 });
+        list.AddThemeConstantOverride("h_separation", 8);
+        list.AddThemeConstantOverride("v_separation", run.Owned.Count > 22 ? 2 : 6);
+        for (int i = run.Owned.Count - 1; i >= 0; i--)
+        {
+            var rig = run.Owned[i];
+            var row = PixelUi.AddChildNode(list, PixelUi.CreateHBox(5));
+            row.CustomMinimumSize = new Vector2(213, 36);
+            row.TooltipText = rig.Detail;
+            var (atlas, src) = _assets.RigIcon(rig.Id);
+            AddPreview(row, atlas, src, 40, 34);
+            var labels = PixelUi.AddChildNode(row, PixelUi.CreateVBox(0, passInput: true));
+            labels.AddChild(_ui.CreateLabel(rig.Name + (rig.Temporary ? " · 本波" : ""), 15, rig.Accent));
+            labels.AddChild(_ui.CreateLabel(rig.Brief, 13, PixelUi.TextSecondary));
+        }
+    }
+
+    private static void AddPreview(Control parent, Texture2D tex, Rect2 src, int width, int height)
+    {
+        parent.AddChild(new TextureRect
+        {
+            Texture = new AtlasTexture { Atlas = tex, Region = src },
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            CustomMinimumSize = new Vector2(width, height),
+            TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        });
     }
 
     public void UpdatePauseButtons(bool muted, bool shakeEnabled)
@@ -110,9 +171,11 @@ public partial class EndScreenOverlay : CanvasLayer
         _ui.ApplyButtonTone(_shakeBtn, shakeEnabled ? UiTone.Ion : UiTone.Neutral, 14f, 8f);
     }
 
-    public void ShowGameOver(int wave, int kills, IReadOnlyList<ConvoyUnit> units)
+    public void ShowGameOver(int wave, int kills, ConvoyController fleet)
     {
         SetOverlayMode(showTitle: false, showPause: false, showGameOver: true);
+        BuildReport(fleet, true);
+        var units = fleet.Units;
 
         _goWaveLbl.Text = $"W-{wave:00}";
         _goKillsLbl.Text = kills.ToString();
@@ -133,19 +196,12 @@ public partial class EndScreenOverlay : CanvasLayer
                 _ui.CreatePanel(slotTexture, 24f, 6f, 6f, out VBoxContainer podBody, separation: 2));
             pod.CustomMinimumSize = new Vector2(48f, 48f);
 
-            string iconKey = unit.IsMainTractor
-                ? "icon_convoy"
-                : unit.HasActiveGenerator
-                    ? "icon_role_gen"
-                    : unit.IsWhipSpecialist
-                        ? "icon_role_saw"
-                        : "icon_role_gun";
-            TextureRect roleIcon = PixelUi.AddChildNode(
-                podBody,
-                _ui.CreateIcon(iconKey, 18f));
-            roleIcon.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
-
-            string tierText = unit.IsMainTractor ? "CMD" : $"{unit.MountedCount}/{unit.MountedModules.Length}";
+            var mod = unit.IsMainTractor ? null : unit.MountedModules[0];
+            string? key = unit.TractorTurretAssetKey ?? mod?.Def.VisualTurretAssetKey;
+            int tier = unit.TractorTurret?.Tier ?? mod?.Tier ?? unit.Hull!.Tier;
+            var (tex, src) = _assets.PreviewFrame(key ?? unit.ChassisAssetKey, key == null, tier, 0);
+            AddPreview(podBody, tex, src, 34, 28);
+            string tierText = $"T{tier}";
             Color tierColor = unit.IsMainTractor ? PixelUi.EmberBright : PixelUi.GetTierColor(unit.DisplayTier);
             podBody.AddChild(_ui.CreateLabel(
                 tierText,
@@ -211,7 +267,7 @@ public partial class EndScreenOverlay : CanvasLayer
     private void BuildPausePanel()
     {
         _pausePanel = PixelUi.AddChildNode(
-            _modalCenter,
+            _modalRow,
             _ui.CreatePanel("panel_armor_main", 28f, 24f, 20f, out VBoxContainer body, separation: 10));
         _pausePanel.CustomMinimumSize = new Vector2(360f, 0f);
         _pausePanel.Visible = false;
@@ -234,7 +290,7 @@ public partial class EndScreenOverlay : CanvasLayer
     private void BuildGameOverPanel()
     {
         _gameOverPanel = PixelUi.AddChildNode(
-            _modalCenter,
+            _modalRow,
             _ui.CreatePanel("panel_armor_alert", 28f, 24f, 20f, out VBoxContainer body, separation: 12));
         _gameOverPanel.CustomMinimumSize = new Vector2(500f, 0f);
         _gameOverPanel.Visible = false;

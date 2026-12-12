@@ -38,7 +38,7 @@ public sealed class ConvoyUnit
     public float RamKnockback { get; private set; }
     public float RamSelfDamageRatio { get; private set; } = GameConfig.RamSelfDamageRatioNormal;
     public float NitroRamDamageBonus { get; private set; }
-    public float RamShieldGain { get; private set; }
+    public float RamShieldGain { get; internal set; }
     public bool RamIgnites { get; private set; }
     public bool RamSlows { get; private set; }
     public float ChargerCounterMul { get; private set; } = 0.45f;
@@ -115,6 +115,10 @@ public sealed class ConvoyUnit
 
     // 来自电网与相邻车厢的实时战斗增益
     public float BuffFireRateMul = 1f;
+    public float BuffDamageMul = 1f;
+    public float BuffRamMul = 1f;
+    public float IncomingDamageMul = 1f;
+    public bool IsTail;
     public float BuffHealPerSec;
     public float BuffShieldRegenBonus;
     public int BuffElementLevel;
@@ -274,6 +278,7 @@ public sealed class ConvoyUnit
             return 0f;
         }
 
+        damage *= IncomingDamageMul;
         float prevVital = Hp + Shield;
         ShieldRegenDelay = GameConfig.ShieldRegenDelaySec;
         HitFlashTimer = 0.10f;
@@ -317,9 +322,6 @@ public sealed class ConvoyUnit
     {
         TractorPartInstance turret = TractorTurret!;
 
-        float turretDmgMul = PartScaling.GetTierStatMul(turret.Tier) * (turret.Affix == PartAffix.Overclocked ? 1.18f : 1f);
-        float turretRateMul = PartScaling.GetTierFireRateMul(turret.Tier) * (turret.Affix == PartAffix.Overclocked ? 1.10f : 1f);
-
         DisplayName = "重装牵引主车";
         AccentColor = Color.FromHtml("#FA7A38");
         ChassisAssetKey = PartCatalog.DefaultTractorChassisAssetKey;
@@ -332,8 +334,8 @@ public sealed class ConvoyUnit
         FrontHitchOffset = 0f;
 
         // 保留主战车原有基础生存数值（325 血 / 70 盾 / 2.5 回盾），叠加炮台附带耐久与重甲词条
-        float hp = 325f + ScaleVitalPart(turret.Def.BonusHp, turret.Tier, turret.Affix);
-        float shield = 70f + ScaleVitalPart(turret.Def.BonusShield, turret.Tier, turret.Affix);
+        float hp = 325f + turret.EffectiveBonusHp;
+        float shield = 70f + turret.EffectiveBonusShield;
 
         MaxHp = Mathf.Max(140f, hp);
         MaxShield = Mathf.Max(0f, shield);
@@ -346,7 +348,7 @@ public sealed class ConvoyUnit
         NitroBurnMul = 1f;
         DriftNitroMul = 1f;
         WallDamageMul = 1f;
-        TowCapacity = 16 + (turret.Tier - 1) * 4 + (turret.Affix == PartAffix.Lightweight ? 2 : 0);
+        TowCapacity = turret.EffectiveTowCapacity;
         MaxCarriages = GameConfig.MaxCarriages;
 
         // 保留主战车基础冲撞参数
@@ -364,14 +366,14 @@ public sealed class ConvoyUnit
         // 主车顶置炮台参数（自动炮台 + 左键手动重炮）
         TractorAutoWeapon = turret.Def.AutoWeapon;
         TractorAutoRange = turret.Def.AutoRange * (1f + (turret.Tier - 1) * 0.10f);
-        TractorAutoFireInterval = Mathf.Max(0.08f, turret.Def.AutoFireInterval / turretRateMul);
-        TractorAutoBaseDamage = turret.Def.AutoBaseDamage * turretDmgMul;
+        TractorAutoFireInterval = turret.EffectiveAutoFireInterval;
+        TractorAutoBaseDamage = turret.EffectiveAutoDamage;
 
         TractorManualMode = turret.Def.ManualMode;
-        TractorManualCooldown = Mathf.Max(0.10f, turret.Def.ManualCooldown / turretRateMul);
+        TractorManualCooldown = turret.EffectiveManualCooldown;
         TractorManualEnergyCost = turret.Def.ManualEnergyCost;
-        TractorManualDamage = turret.Def.ManualDamage * turretDmgMul;
-        TractorManualSplashRadius = turret.Def.ManualSplashRadius * (1f + (turret.Tier - 1) * 0.08f);
+        TractorManualDamage = turret.EffectiveManualDamage;
+        TractorManualSplashRadius = turret.EffectiveManualSplashRadius;
         TractorManualRange = turret.Def.ManualRange * (1f + (turret.Tier - 1) * 0.06f);
 
         // 保留主战车基础供电 (+4⚡) 与自重
@@ -412,23 +414,17 @@ public sealed class ConvoyUnit
         float shield = hull.EffectiveMaxShield;
         float shieldRegen = def.ShieldRegenPerSec * hullTierMul;
 
-        float hullWeaponBonus = def.WeaponDamageBonus * (1f + (hull.Tier - 1) * 0.4f);
-        if (hull.Affix == PartAffix.Overclocked)
-        {
-            hullWeaponBonus += 0.14f;
-        }
-        CarriageWeaponDamageMul = 1f + hullWeaponBonus;
-
-        float genBonus = def.GeneratorOutputBonus * (1f + (hull.Tier - 1) * 0.35f);
-        float supportMul = 1f + def.SupportBonusMul * (1f + (hull.Tier - 1) * 0.35f);
+        CarriageWeaponDamageMul = 1f + hull.EffectiveWeaponDamageBonus;
+        float genBonus = hull.EffectiveGeneratorOutputBonus;
+        float supportMul = 1f + hull.EffectiveSupportBonus;
 
         int powerOut = hull.Affix == PartAffix.Efficient ? 1 : 0;
         int powerDraw = 0;
         int weight = hull.EffectiveWeight;
         float magnet = 0f;
 
-        float auraFireRate = def.NeighborFireRateAura * (1f + (hull.Tier - 1) * 0.35f);
-        float auraHeal = def.NeighborHealAura * hullTierMul;
+        float auraFireRate = hull.EffectiveNeighborFireRateAura;
+        float auraHeal = hull.EffectiveNeighborHealAura;
         float auraShieldRegen = 0f;
         int auraElemLevel = 0;
 
@@ -450,24 +446,18 @@ public sealed class ConvoyUnit
             weight += mod.EffectiveWeight;
             magnet += mod.EffectiveMagnetBonus;
 
-            float modTierMul = PartScaling.GetTierStatMul(mod.Tier);
             float modSupportScale = mod.Def.Category == ModuleCategory.Support ? supportMul : 1f;
-            auraFireRate += mod.Def.AuraFireRateBonus * (1f + (mod.Tier - 1) * 0.4f) * modSupportScale;
-            auraHeal += mod.Def.AuraHealPerSec * modTierMul * modSupportScale;
-            auraShieldRegen += mod.Def.AuraShieldRegenBonus * modTierMul * modSupportScale;
-
-            if (mod.Def.AuraElementLevel > 0)
-            {
-                int elem = mod.Def.AuraElementLevel + (mod.Tier >= 3 ? 1 : 0);
-                auraElemLevel = Mathf.Max(auraElemLevel, elem);
-            }
+            auraFireRate += mod.EffectiveAuraFireRateBonus * modSupportScale;
+            auraHeal += mod.EffectiveAuraHealPerSec * modSupportScale;
+            auraShieldRegen += mod.EffectiveAuraShieldRegenBonus * modSupportScale;
+            auraElemLevel = Mathf.Max(auraElemLevel, mod.EffectiveAuraElementLevel);
         }
 
         MaxHp = hp;
         MaxShield = shield;
         ShieldRegenPerSec = shieldRegen;
 
-        RamDamage = def.RamDamage * hullTierMul;
+        RamDamage = hull.EffectiveRamDamage;
         RamKnockback = def.RamKnockback * (1f + (hull.Tier - 1) * 0.12f);
         IsWhipSpecialist = def.IsWhipSpecialist;
         IsArmoredRammer = def.IsArmored || def.IsWhipSpecialist;
@@ -490,20 +480,5 @@ public sealed class ConvoyUnit
         LocalAuraHealPerSec = auraHeal;
         LocalAuraShieldRegenBonus = auraShieldRegen;
         LocalAuraElementLevel = auraElemLevel;
-    }
-
-    private static float ScaleVitalPart(float baseValue, int tier, PartAffix affix)
-    {
-        if (baseValue <= 0f)
-        {
-            return affix == PartAffix.Reinforced ? 24f * PartScaling.GetTierStatMul(tier) : 0f;
-        }
-
-        float scaled = baseValue * PartScaling.GetTierStatMul(tier);
-        if (affix == PartAffix.Reinforced)
-        {
-            scaled *= 1.25f;
-        }
-        return scaled;
     }
 }
