@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
+using ConvoyArena.Convoy;
 using System.Text.Json;
 using Godot;
 using ConvoyArena.Data;
@@ -53,15 +53,14 @@ public sealed class SpriteAssetLibrary
         ArenaFloorTile = LoadTexture("res://Assets/Sprites/Ground/arena_tile.png");
         OuterSandTile = LoadTexture("res://Assets/Sprites/Ground/outer_sand_tile.png");
 
-        string manifestPath = ProjectSettings.GlobalizePath("res://Assets/Sprites/Prerendered/prerender_manifest.json");
-        if (!File.Exists(manifestPath))
+        const string manifestPath = "res://Assets/Sprites/Prerendered/prerender_manifest.json";
+        if (!FileAccess.FileExists(manifestPath))
         {
             GD.PrintErr($"[SpriteAssetLibrary] Missing manifest: {manifestPath}");
             return;
         }
 
-        using FileStream stream = File.OpenRead(manifestPath);
-        using JsonDocument doc = JsonDocument.Parse(stream);
+        using JsonDocument doc = JsonDocument.Parse(FileAccess.GetFileAsBytes(manifestPath));
         JsonElement root = doc.RootElement;
 
         if (TryGetObject(root, "vehicles", out JsonElement vehiclesNode))
@@ -95,6 +94,47 @@ public sealed class SpriteAssetLibrary
         {
             ScrapPile = ParseSpriteAsset(scrapNode);
         }
+    }
+
+    // 车体先按预渲染朝向投影，再叠加二维甩尾。与 DrawSetTransform 的顺序一致。
+    public static Vector2 ProjectLocal(ConvoyUnit unit, PrerenderSpriteAsset hull, float x, float y, float z)
+    {
+        float body = hull.DirIndexToAngle(hull.AngleToDirIndex(unit.Angle));
+        return hull.ComputeSocketOffset(x, y, z, body, 0f, 0f, unit.VisualScale).Rotated(unit.VisualSlipAngle);
+    }
+
+    public readonly record struct MountPose(PrerenderSpriteAsset Asset, Vector2 Offset, int Direction, float Scale, int Tier);
+
+    // 由渲染器与发射特效共享同一个挂点。只反投影独立瞄准方向，固定设备随底盘转动。
+    public MountPose? ResolveMount(ConvoyUnit unit, PrerenderSpriteAsset hull, int index)
+    {
+        var mod = index < 0 ? null : unit.MountedModules[index];
+        if (index >= 0 && mod == null) return null;
+        string? key = mod?.Def.VisualTurretAssetKey ?? unit.TractorTurretAssetKey;
+        if (key == null || !Vehicles.TryGetValue(key, out var asset) || !asset.HasTurret) return null;
+        var socket = index < 0
+            ? new MountSocketDef(hull.TurretPivotX, hull.TurretPivotY, hull.TurretPivotZ, 1f)
+            : unit.Hull!.Def.Sockets[index];
+        float aim = mod?.TurretAngle ?? unit.TurretAngle;
+        float squash = Mathf.Cos(Mathf.DegToRad(hull.CameraTiltDeg));
+        bool swivels = mod?.Def.RotatesIndependently ?? true;
+        float yaw = swivels ? Mathf.Atan2(Mathf.Sin(aim) / squash, Mathf.Cos(aim)) : unit.Angle + unit.VisualSlipAngle;
+        int dir = asset.AngleToDirIndex(yaw);
+        float snap = asset.DirIndexToAngle(dir);
+        Vector2 offset = ProjectLocal(unit, hull, socket.LocalX, socket.LocalY, socket.LocalZ);
+        float recoil = swivels ? mod?.TurretRecoil ?? unit.TurretRecoil : 0f;
+        offset -= new Vector2(Mathf.Cos(snap), squash * Mathf.Sin(snap)) * recoil;
+        return new MountPose(asset, offset, dir, unit.VisualScale * socket.Scale, mod?.Tier ?? unit.DisplayTier);
+    }
+
+    public Vector2 ProjectOutlet(ConvoyUnit unit, int index)
+    {
+        if (!Vehicles.TryGetValue(unit.ChassisAssetKey, out var hull) ||
+            ResolveMount(unit, hull, index) is not { } pose) return unit.Position;
+        var top = pose.Asset;
+        float angle = top.DirIndexToAngle(pose.Direction);
+        return unit.Position + Vector2.Up * unit.BounceZ + pose.Offset +
+            top.ComputeSocketOffset(top.OutletX, 0f, top.OutletZ, angle, 0f, 0f, pose.Scale);
     }
 
     private static Texture2D? LoadBossTexture(string suffix) =>
@@ -173,7 +213,7 @@ public sealed class SpriteAssetLibrary
     /// <summary>
     /// 将任意车身底盘资产与任意炮塔资产实时叠加合成一张预览图标（用于主车自由拼装预览）。
     /// </summary>
-    public Texture2D? BuildCompositeVehiclePreview(string chassisKey, string? turretKey, int dirIndex = 4)
+    public Texture2D? BuildCompositeVehiclePreview(string chassisKey, string? turretKey, int dirIndex = 4, int tier = 1)
     {
         if (!Vehicles.TryGetValue(chassisKey, out PrerenderSpriteAsset? chassisAsset))
         {
@@ -187,7 +227,7 @@ public sealed class SpriteAssetLibrary
         }
 
         int clampedDir = Mathf.PosMod(dirIndex, Mathf.Max(1, chassisAsset.Directions));
-        Rect2 chassisSrc = chassisAsset.GetChassisSrcRect(clampedDir, 0);
+        Rect2 chassisSrc = chassisAsset.GetChassisSrcRect(clampedDir, 0, tier);
 
         Image canvas = Image.CreateEmpty(chassisAsset.ChassisFrameW, chassisAsset.ChassisFrameH, false, Image.Format.Rgba8);
         var chassisRegion = new Rect2I(
@@ -203,7 +243,7 @@ public sealed class SpriteAssetLibrary
             ConvertToRgba8(turretAsset.TurretTexture) is { } turretImg)
         {
             int tDir = Mathf.PosMod(dirIndex, Mathf.Max(1, turretAsset.Directions));
-            Rect2 turretSrc = turretAsset.GetTurretSrcRect(tDir);
+            Rect2 turretSrc = turretAsset.GetTurretSrcRect(tDir, tier);
             float bodyAngle = chassisAsset.DirIndexToAngle(clampedDir);
             Vector2 pixelOffset = chassisAsset.ComputeTurretOffset(bodyAngle, bodyAngle, 0f, 1f)
                 / Mathf.Max(0.01f, chassisAsset.WorldScale);
@@ -225,25 +265,25 @@ public sealed class SpriteAssetLibrary
     /// <summary>
     /// 提取纯车体/车厢底板预览图标（不含炮塔，用于底盘/车身/车厢平台商品卡）。
     /// </summary>
-    public Texture2D? BuildChassisOnlyPreview(string assetKey, int dirIndex = 4)
+    public Texture2D? BuildChassisOnlyPreview(string assetKey, int dirIndex = 4, int tier = 1)
     {
-        return BuildCompositeVehiclePreview(assetKey, null, dirIndex);
+        return BuildCompositeVehiclePreview(assetKey, null, dirIndex, tier);
     }
 
     /// <summary>
     /// 提取独立炮塔/模块预览图标（用于主车炮台、机枪、发电机、维修塔等模块卡）。
     /// </summary>
-    public Texture2D? BuildTurretOnlyPreview(string assetKey, int dirIndex = 4)
+    public Texture2D? BuildTurretOnlyPreview(string assetKey, int dirIndex = 4, int tier = 1)
     {
         if (!Vehicles.TryGetValue(assetKey, out PrerenderSpriteAsset? asset) ||
             asset.TurretTexture == null ||
             ConvertToRgba8(asset.TurretTexture) is not { } turretImg)
         {
-            return BuildChassisOnlyPreview(assetKey, dirIndex);
+            return BuildChassisOnlyPreview(assetKey, dirIndex, tier);
         }
 
         int clampedDir = Mathf.PosMod(dirIndex, Mathf.Max(1, asset.Directions));
-        Rect2 src = asset.GetTurretSrcRect(clampedDir);
+        Rect2 src = asset.GetTurretSrcRect(clampedDir, tier);
         Image canvas = Image.CreateEmpty(asset.TurretFrameW, asset.TurretFrameH, false, Image.Format.Rgba8);
         var region = new Rect2I((int)src.Position.X, (int)src.Position.Y, asset.TurretFrameW, asset.TurretFrameH);
         canvas.BlitRect(turretImg, region, Vector2I.Zero);
@@ -291,9 +331,11 @@ public sealed class SpriteAssetLibrary
         Texture2D? turretTex = null;
         int turretW = 0;
         int turretH = 0;
-        float pivotX = 0f;
-        float pivotY = 0f;
-        float pivotZ = 0f;
+        float pivotX = GetFloatOrDefault(entryElement, "pivot_x", 0f);
+        float pivotY = GetFloatOrDefault(entryElement, "pivot_y", 0f);
+        float pivotZ = GetFloatOrDefault(entryElement, "pivot_z", 0f);
+        float outletX = 0f;
+        float outletZ = 0f;
 
         if (TryGetObject(entryElement, "turret", out JsonElement turretEl))
         {
@@ -304,9 +346,11 @@ public sealed class SpriteAssetLibrary
                 turretTex = loadedTurret;
                 turretW = GetIntOrDefault(turretEl, "frame_w", 0);
                 turretH = GetIntOrDefault(turretEl, "frame_h", 0);
-                pivotX = GetFloatOrDefault(turretEl, "pivot_x", 0f);
-                pivotY = GetFloatOrDefault(turretEl, "pivot_y", 0f);
-                pivotZ = GetFloatOrDefault(turretEl, "pivot_z", 0f);
+                outletX = GetFloatOrDefault(turretEl, "outlet_x", 0f);
+                outletZ = GetFloatOrDefault(turretEl, "outlet_z", 0f);
+                pivotX = GetFloatOrDefault(turretEl, "pivot_x", pivotX);
+                pivotY = GetFloatOrDefault(turretEl, "pivot_y", pivotY);
+                pivotZ = GetFloatOrDefault(turretEl, "pivot_z", pivotZ);
             }
         }
 
@@ -325,6 +369,11 @@ public sealed class SpriteAssetLibrary
             TurretPivotX = pivotX,
             TurretPivotY = pivotY,
             TurretPivotZ = pivotZ,
+            OutletX = outletX,
+            OutletZ = outletZ,
+            HitchX = GetFloatOrDefault(entryElement, "hitch_x", 0f),
+            HitchZ = GetFloatOrDefault(entryElement, "hitch_z", 0f),
+            Tiers = GetIntOrDefault(entryElement, "tiers", 1),
             Directions = GetIntOrDefault(entryElement, "directions", 32),
             AnimFrames = GetIntOrDefault(entryElement, "anim_frames", 1),
             WalkCycleDistance = GetFloatOrDefault(entryElement, "walk_cycle_distance", 0f),
@@ -368,7 +417,7 @@ public sealed class SpriteAssetLibrary
         }
 
         string absolutePath = ProjectSettings.GlobalizePath(resPath);
-        if (File.Exists(absolutePath) && Image.LoadFromFile(absolutePath) is { } img)
+        if (System.IO.File.Exists(absolutePath) && Image.LoadFromFile(absolutePath) is { } img)
         {
             return ImageTexture.CreateFromImage(img);
         }

@@ -285,7 +285,7 @@ public partial class BossHud : Control
 
         float slip = -1f + Mathf.SmoothStep(0f, 1f, (_intro - BannerIn) / 0.44f)
             + Mathf.SmoothStep(0f, 1f, (_intro - BannerOut) / 0.45f);
-        Vector2 top = new(Mathf.Round(screen.X * slip), Mathf.Round(screen.Y * 0.37f - 63f));
+        Vector2 top = new(Mathf.Round(screen.X * slip), Mathf.Round(screen.Y * 0.245f - 63f));
         var rect = new Rect2(top, new Vector2(screen.X, 126f));
         DrawRect(rect, new Color(0.095f, 0.079f, 0.072f, 0.96f));
         DrawRect(rect, Edge, false, 2f);

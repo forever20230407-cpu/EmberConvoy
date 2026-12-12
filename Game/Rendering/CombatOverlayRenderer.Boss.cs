@@ -27,9 +27,8 @@ public partial class CombatOverlayRenderer
         Color warning = new(WarningColor, 0.48f + progress * 0.38f);
         Vector2 forward = Vector2.FromAngle(boss.Aim);
         Vector2 muzzle = boss.VisualMuzzle;
-        DrawCircle(muzzle, (5f + progress * 3f) * BodyScale, new Color(WarningColor, 0.14f + progress * 0.17f));
-        DrawArc(muzzle, (6f + progress * 3f) * BodyScale, 0f, Mathf.Tau, 16, warning, 1.15f);
-        DrawCircle(muzzle, (2f + progress * 2f) * BodyScale, new Color(HeavyColor.Lerp(BioColor, progress), 0.95f));
+        DrawPuff(BattleFxAtlas.Discharge, muzzle, (4f + progress * 7f) * BodyScale, 1f - progress,
+            new Color(HeavyColor.Lerp(new Color("#fff4be"), progress), .56f + .4f * progress));
 
         switch (skill)
         {
@@ -70,7 +69,18 @@ public partial class CombatOverlayRenderer
             polygon[i] = center + direction * range;
             polygon[^(i + 1)] = center + direction * MuzzleDistance;
         }
-        DrawColoredPolygon(polygon, new Color(warning, 0.085f));
+        DrawColoredPolygon(polygon, new Color(warning, .055f + .066f * progress));
+        // 按实际扫射方向逐个点亮近端扇形刻度，让玩家能提前读出起始侧。
+        bool reverse = Mathf.AngleDifference(aim, boss.Aim) > 0f;
+        for (int i = 0; i < Sweep.Salvos; i++)
+        {
+            float t = i / (Sweep.Salvos - 1f);
+            Vector2 ray = Vector2.FromAngle(Mathf.Lerp(start, end, reverse ? 1f - t : t));
+            float near = MuzzleDistance + 12f;
+            bool lit = t <= progress;
+            DrawLine(center + ray * near, center + ray * (near + (lit ? 13f : 6f)),
+                lit ? new Color(1f, .73f, .38f, .81f) : warning, lit ? 2f : 1f);
+        }
         DrawLine(polygon[^1], polygon[0], warning, 1.7f);
         DrawLine(polygon[arcPoints], polygon[arcPoints - 1], warning, 1.7f);
         DrawArc(center, range, start, end, 34, warning, 1.4f);
@@ -103,15 +113,25 @@ public partial class CombatOverlayRenderer
 
     private void DrawSiegeTarget(Vector2 point, float radius, float progress, bool mine)
     {
-        Color color = mine ? BioColor.Lerp(WarningColor, progress) : WarningColor;
-        DrawCircle(point, radius, new Color(color, 0.11f + progress * 0.09f));
-        DrawArc(point, radius, 0f, Mathf.Tau, 40, new Color(color, 0.66f), 1.65f);
-        DrawArc(point, radius - 3.5f, -Mathf.Pi * 0.5f, -Mathf.Pi * 0.5f + Mathf.Tau * progress, 32,
-            new Color(color, 0.96f), 2f);
+        progress = Mathf.Clamp(progress, 0f, 1f);
+        Color color = (mine ? BioColor : WarningColor).Lerp(new Color("#ff704c"), progress);
+        Color hot = color.Lerp(new Color("#ffe6a6"), .65f * progress);
+        // 外缘严格对应落点半径，内缘从十二点开始计时，四向楔形标记保持稀疏。
+        DrawCircle(point, radius, new Color(color, .10f + progress * .10f));
+        DrawArc(point, radius, 0f, Mathf.Tau, 48, new Color(.13f, .07f, .07f, .72f), 2.6f);
+        DrawArc(point, radius, 0f, Mathf.Tau, 48, new Color(color, .86f), 1.1f);
+        if (progress > .001f)
+            DrawArc(point, radius - 3f, -Mathf.Pi * .5f, -Mathf.Pi * .5f + Mathf.Tau * progress,
+                48, hot, 1.9f);
         for (int i = 0; i < 4; i++)
         {
-            Vector2 dir = Vector2.FromAngle(i * Mathf.Pi * 0.5f);
-            DrawLine(point + dir * (radius - 6f), point + dir * (radius + 3f), color, 1.4f);
+            Vector2 dir = Vector2.FromAngle((i + (mine ? .5f : 0f)) * Mathf.Pi * .5f);
+            Vector2 side = dir.Orthogonal() * 3f;
+            Vector2 edge = point + dir * (radius + 4f);
+            _trianglePoints[0] = point + dir * (radius - 1.4f);
+            _trianglePoints[1] = edge - side;
+            _trianglePoints[2] = edge + side;
+            DrawColoredPolygon(_trianglePoints, hot);
         }
     }
 
@@ -127,8 +147,11 @@ public partial class CombatOverlayRenderer
         if (shot.Kind is ProjectileKind.SiegeBio or ProjectileKind.SiegeHeavy)
         {
             center += shot.LaunchVisualOffset * (1f - Mathf.Clamp(shot.Life / 0.18f, 0f, 1f));
-            DrawLine(center - direction * (shot.Radius + 12f), center, new Color(shot.Color, 0.36f), shot.Radius);
-            DrawCircle(center, shot.Radius * 0.9f, new Color(shot.Color, 0.42f));
+            Vector2 side = direction.Orthogonal() * (shot.Radius * .62f);
+            _trianglePoints[0] = center - direction * (shot.Radius + 16f);
+            _trianglePoints[1] = center - side;
+            _trianglePoints[2] = center + side;
+            DrawColoredPolygon(_trianglePoints, new Color(shot.Color, .58f));
         }
 
         if (!_bossAssets.BossProjectiles.TryGetValue(shot.Kind, out Texture2D? texture))
@@ -183,8 +206,8 @@ public partial class CombatOverlayRenderer
         {
             float charge = Mathf.SmoothStep(1.65f, Death.ChainEnd, t);
             float coreR = CollisionRadius * Mathf.Lerp(0.65f, 1.42f, charge);
-            DrawCircle(pos, coreR, new Color(1f, 0.72f, 0.28f, charge * 0.26f));
-            DrawArc(pos, coreR * 1.12f, 0f, Mathf.Tau, 32, new Color(1f, 0.92f, 0.68f, charge * 0.62f), 2.2f);
+            DrawPuff(BattleFxAtlas.Fire + 1, pos, coreR, .60f * (1f-charge), new Color(1f, 1f, 1f, .54f * charge));
+            DrawPuff(BattleFxAtlas.Blast, pos, coreR * 1.56f, 1f-charge, new Color(1f, 1f, 1f, .85f * charge));
         }
     }
 

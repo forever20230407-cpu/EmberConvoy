@@ -84,9 +84,9 @@ public sealed class CombatVfxSystem
         AllocateEffect(EffectKind.Ring, position, position, startRadius, endRadius, width, duration, color);
     }
 
-    public void SpawnBeam(Vector2 startPos, Vector2 endPos, Color color, float width, float duration)
+    public void SpawnBeam(Vector2 startPos, Vector2 endPos, Color color, float width, float duration, bool arc = true)
     {
-        AllocateEffect(EffectKind.Beam, startPos, endPos, 0f, 0f, width, duration, color);
+        AllocateEffect(EffectKind.Beam, startPos, endPos, 0f, 0f, width, duration, color, arc: arc);
     }
 
     public void SpawnExplosionFlash(Vector2 position, float startRadius, float endRadius, Color color, float duration)
@@ -371,7 +371,7 @@ public sealed class CombatVfxSystem
         }
     }
 
-    public void SpawnMuzzleBlast(Vector2 muzzle, Vector2 aimDir)
+    public void SpawnMuzzleBlast(Vector2 muzzle, Vector2 aimDir, bool electric = false)
     {
         float baseAngle = aimDir.Angle();
         for (int i = 0; i < 5; i++)
@@ -386,7 +386,7 @@ public sealed class CombatVfxSystem
                 endRadius: 0.4f,
                 width: (float)GD.RandRange(1.4, 2.2),
                 duration: (float)GD.RandRange(0.11, 0.20),
-                color: new Color(1f, 0.86f, 0.42f),
+                color: electric ? new Color(.70f, .94f, .95f) : new Color(1f, 0.86f, 0.42f),
                 drag: 7.5f);
         }
 
@@ -402,7 +402,7 @@ public sealed class CombatVfxSystem
                 endRadius: (float)GD.RandRange(9.5, 14f),
                 width: 0f,
                 duration: (float)GD.RandRange(0.28, 0.44),
-                color: new Color(0.26f, 0.24f, 0.22f, 0.62f),
+                color: new Color(0.26f, 0.24f, 0.22f, electric ? .17f : .62f),
                 drag: 5.5f);
         }
     }
@@ -423,7 +423,7 @@ public sealed class CombatVfxSystem
             ? CombatConfig.Projectile.ManualArtilleryArcHeight
             : CombatConfig.Projectile.AutoMortarArcHeight;
         float arcHeight = Mathf.Sin(progress * Mathf.Pi) * peakHeight;
-        Vector2 visualPos = projectile.Position + new Vector2(0f, -arcHeight);
+        Vector2 visualPos = projectile.Position + projectile.LaunchVisualOffset * (1f - progress) - Vector2.Down * arcHeight;
 
         Vector2 drift = new((float)GD.RandRange(-14, 14), (float)GD.RandRange(-22, -6));
         SpawnParticleEffect(
@@ -1180,7 +1180,8 @@ public sealed class CombatVfxSystem
         float width,
         float duration,
         Color color,
-        string text = "")
+        string text = "",
+        bool arc = false)
     {
         VisualEffectEntity effect = Effects[_effectCursor];
         _effectCursor = (_effectCursor + 1) % Effects.Length;
@@ -1204,6 +1205,7 @@ public sealed class CombatVfxSystem
         effect.Duration = duration;
         effect.Color = color;
         effect.Text = text;
+        effect.IsArc = arc;
     }
 
     private void SpawnParticleEffect(
@@ -1244,5 +1246,6 @@ public sealed class CombatVfxSystem
         effect.Duration = duration;
         effect.Color = color;
         effect.Text = "";
+        effect.IsArc = false;
     }
 }

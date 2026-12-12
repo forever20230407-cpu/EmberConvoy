@@ -50,6 +50,7 @@ public partial class GameRoot : Node2D
         _ui = new PixelUi();
         _assets = new SpriteAssetLibrary();
         _assets.LoadAll();
+        _combat.VisualOutlet = _assets.ProjectOutlet;
         _arena = new ArenaBounds(GameConfig.ArenaHalfSize);
 
         CreateSceneChildren();
@@ -68,6 +69,7 @@ public partial class GameRoot : Node2D
                 _showBossDebug = true;
                 StartNewRun(3);
             }
+        ArtReviewStart();
 #endif
     }
 
@@ -157,6 +159,9 @@ public partial class GameRoot : Node2D
             manualSplashRadius: manualSplashRadius,
             elapsedTime: _worldElapsed,
             boss: BossIntroPlaying ? null : _boss);
+#if DEBUG
+        ArtReviewStep();
+#endif
     }
 
     private void CreateSceneChildren()

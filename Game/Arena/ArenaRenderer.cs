@@ -3,151 +3,162 @@ using Godot;
 namespace ConvoyArena.Arena;
 
 /// <summary>
-/// 绘制竞技场地面纹理、参考网格、中心准星标记、金属围墙、警示条纹及四角掩体。
+/// 07 号转运站。整块地景按相机可见外沿留出 120 单位，防撞带对准 ArenaBounds。
+/// 固定物全部烘焙到地面，扬沙、烟与路灯单独更新，不参与碰撞或游戏随机序列。
 /// </summary>
 public partial class ArenaRenderer : Node2D
 {
-    private const float OuterSandPadding = 900f;
-    private const float WallThickness = 16f;
-
-    private ArenaBounds _bounds = null!;
-    private Texture2D? _floorTile;
-    private Texture2D? _outerTile;
+    private const float AuthoredHalfSize = 680f;
+    private const float PlateHalfSize = 800f;
+    private Texture2D? _floor;
+    private Texture2D? _sand;
+    private float _scale = 1f;
 
     public void Initialize(ArenaBounds bounds, Texture2D? floorTile, Texture2D? outerTile)
     {
-        _bounds = bounds;
-        _floorTile = floorTile;
-        _outerTile = outerTile;
-
+        _scale = bounds.HalfSize / AuthoredHalfSize;
+        _floor = floorTile;
+        _sand = outerTile;
         TextureFilter = TextureFilterEnum.Nearest;
         TextureRepeat = TextureRepeatEnum.Enabled;
         ZIndex = -100;
+
+        AddChild(new Atmosphere
+        {
+            Scale = Vector2.One * _scale,
+            TextureRepeat = TextureRepeatEnum.Disabled,
+            Wisp = GD.Load<Texture2D>("res://Assets/Sprites/Ground/wind.png")
+        });
         QueueRedraw();
     }
 
     public override void _Draw()
     {
-        if (_bounds == null)
+        float radius = PlateHalfSize * _scale;
+        if (_sand != null)
         {
-            return;
+            // Leave the centre clear to avoid shading the entire floor twice.
+            const float pad = 1300f;
+            float edge = radius + pad;
+            DrawTextureRect(_sand, new Rect2(-edge, -edge, edge * 2f, pad), true);
+            DrawTextureRect(_sand, new Rect2(-edge, radius, edge * 2f, pad), true);
+            DrawTextureRect(_sand, new Rect2(-edge, -radius, pad, radius * 2f), true);
+            DrawTextureRect(_sand, new Rect2(radius, -radius, pad, radius * 2f), true);
         }
-
-        float halfSize = _bounds.HalfSize;
-        float arenaSize = halfSize * 2f;
-
-        DrawBackgroundAndFloor(halfSize, arenaSize);
-        DrawFloorGrid(halfSize);
-        DrawCenterCrosshair();
-        DrawBoundaryWallsAndHazards(halfSize, arenaSize);
-        DrawCornerBunkers(halfSize);
+        if (_floor != null)
+            DrawTextureRect(_floor, new Rect2(-radius, -radius, radius * 2f, radius * 2f), false);
     }
 
-    private void DrawBackgroundAndFloor(float halfSize, float arenaSize)
+    private sealed partial class Atmosphere : Node2D
     {
-        var outerRect = new Rect2(
-            -halfSize - OuterSandPadding,
-            -halfSize - OuterSandPadding,
-            arenaSize + OuterSandPadding * 2f,
-            arenaSize + OuterSandPadding * 2f);
-
-        if (_outerTile != null)
+        private static readonly Vector2[] Vents =
         {
-            DrawTextureRect(_outerTile, outerRect, true, new Color(0.28f, 0.24f, 0.20f, 1f));
-        }
-        else
-        {
-            DrawRect(outerRect, new Color(0.11f, 0.10f, 0.09f, 1f));
-        }
-
-        Rect2 arenaRect = _bounds.Rect;
-        if (_floorTile != null)
-        {
-            DrawTextureRect(_floorTile, arenaRect, true, new Color(0.84f, 0.80f, 0.74f, 1f));
-        }
-        else
-        {
-            DrawRect(arenaRect, new Color(0.26f, 0.24f, 0.21f, 1f));
-        }
-    }
-
-    private void DrawFloorGrid(float halfSize)
-    {
-        var gridColor = new Color(0.14f, 0.13f, 0.12f, 0.28f);
-        for (float pos = -halfSize + 136f; pos < halfSize; pos += 136f)
-        {
-            DrawLine(new Vector2(pos, -halfSize), new Vector2(pos, halfSize), gridColor, 1.5f);
-            DrawLine(new Vector2(-halfSize, pos), new Vector2(halfSize, pos), gridColor, 1.5f);
-        }
-    }
-
-    private void DrawCenterCrosshair()
-    {
-        var markingColor = new Color(0.95f, 0.72f, 0.26f, 0.22f);
-        DrawArc(Vector2.Zero, 78f, 0f, Mathf.Tau, 48, markingColor, 2.5f);
-        DrawArc(Vector2.Zero, 16f, 0f, Mathf.Tau, 24, markingColor, 2.0f);
-
-        foreach (float sign in new[] { -1f, 1f })
-        {
-            DrawLine(new Vector2(sign * 24f, 0f), new Vector2(sign * 104f, 0f), markingColor, 2.0f);
-            DrawLine(new Vector2(0f, sign * 24f), new Vector2(0f, sign * 104f), markingColor, 2.0f);
-        }
-    }
-
-    private void DrawBoundaryWallsAndHazards(float halfSize, float arenaSize)
-    {
-        // 内侧墙角投影
-        DrawRect(new Rect2(-halfSize, -halfSize, arenaSize, 12f), new Color(0.05f, 0.04f, 0.04f, 0.42f));
-        DrawRect(new Rect2(-halfSize, -halfSize, 12f, arenaSize), new Color(0.05f, 0.04f, 0.04f, 0.34f));
-
-        // 四周金属防撞墙体
-        var wallColor = new Color(0.20f, 0.22f, 0.25f, 1f);
-        DrawRect(new Rect2(-halfSize - WallThickness, -halfSize - WallThickness, arenaSize + WallThickness * 2f, WallThickness), wallColor);
-        DrawRect(new Rect2(-halfSize - WallThickness, halfSize, arenaSize + WallThickness * 2f, WallThickness), wallColor);
-        DrawRect(new Rect2(-halfSize - WallThickness, -halfSize, WallThickness, arenaSize), wallColor);
-        DrawRect(new Rect2(halfSize, -halfSize, WallThickness, arenaSize), wallColor);
-
-        // 间断式黄黑安全警示带
-        var hazardYellow = new Color(0.96f, 0.70f, 0.16f, 0.78f);
-        for (float pos = -halfSize; pos < halfSize; pos += 34f)
-        {
-            float stripeLength = Mathf.Min(18f, halfSize - pos);
-            DrawRect(new Rect2(pos, -halfSize - 4f, stripeLength, 4f), hazardYellow);
-            DrawRect(new Rect2(pos, halfSize, stripeLength, 4f), hazardYellow);
-            DrawRect(new Rect2(-halfSize - 4f, pos, 4f, stripeLength), hazardYellow);
-            DrawRect(new Rect2(halfSize, pos, 4f, stripeLength), hazardYellow);
-        }
-
-        // 内外轮廓描边
-        DrawRect(_bounds.Rect, new Color(0.14f, 0.12f, 0.10f, 0.88f), false, 2.5f);
-        DrawRect(
-            new Rect2(-halfSize - WallThickness, -halfSize - WallThickness, arenaSize + WallThickness * 2f, arenaSize + WallThickness * 2f),
-            new Color(0.46f, 0.50f, 0.56f, 0.95f),
-            false,
-            2.5f);
-    }
-
-    private void DrawCornerBunkers(float halfSize)
-    {
-        float cornerOffset = halfSize + WallThickness * 0.5f;
-        Vector2[] cornerCenters =
-        {
-            new(-cornerOffset, -cornerOffset),
-            new(cornerOffset, -cornerOffset),
-            new(-cornerOffset, cornerOffset),
-            new(cornerOffset, cornerOffset)
+            new(-498, -744), new(711, -396), new(754, -297), new(-715, 432), new(622, 714)
         };
 
-        var hazardYellow = new Color(0.96f, 0.70f, 0.16f, 0.78f);
-        var bunkerFill = new Color(0.28f, 0.30f, 0.34f, 1f);
-        var beaconColor = new Color(1.0f, 0.40f, 0.18f, 0.92f);
-
-        foreach (Vector2 center in cornerCenters)
+        private static readonly Vector2[] Grates =
         {
-            var bunkerRect = new Rect2(center - new Vector2(11f, 11f), new Vector2(22f, 22f));
-            DrawRect(bunkerRect, bunkerFill);
-            DrawRect(bunkerRect, hazardYellow, false, 2.0f);
-            DrawCircle(center, 3.5f, beaconColor);
+            new(-159, -330), new(294, -52), new(411, -498), new(-529, 501), new(509, 354)
+        };
+
+        // Residual heat on the shoulders. All weather passes stay below decals, warnings and actors.
+        private static readonly Vector2[] Smouldering =
+        {
+            new(164, -118), new(-109, -500), new(313, 366), new(-329, 369), new(-524, 567)
+        };
+
+        public Texture2D? Wisp;
+        private float _time;
+        private int _frame;
+        private Rect2 _visible;
+
+        public override void _Process(double delta)
+        {
+            _time += (float)delta;
+            int tick = (int)(_time * 24f);
+            if (_frame == tick) return;
+            _frame = tick;
+            QueueRedraw();
+        }
+
+        public override void _Draw()
+        {
+            Transform2D inverse = GetGlobalTransformWithCanvas().AffineInverse();
+            _visible = (inverse * GetViewportRect()).Grow(130f);
+
+            // Coherent wind towards the lower left, like the menu's floating ash.
+            for (int i = 0; i < 126; i++)
+            {
+                float phase = Mathf.PosMod(i * .618034f + _time * (.11f + .014f * (i % 5)), 1f);
+                float x = Mathf.PosMod(i * 557f - _time * (16f + i % 23), 1560f) - 780f;
+                float y = Mathf.PosMod(i * 273f + _time * (3f + i % 6), 1550f) - 775f;
+                Vector2 p = new(x, y + 2f * Mathf.Sin(phase * Mathf.Tau));
+                if (!_visible.HasPoint(p)) continue;
+                float fade = Mathf.Sin(phase * Mathf.Pi);
+                if (i % 4 == 0)
+                    Cloud(p, 94f + i % 9 * 14f, 23f + i % 7 * 4f,
+                        new Color(.77f, .57f, .37f, .076f * fade));
+                else
+                    DrawRect(new Rect2(p.Round(), new Vector2(i % 6 == 0 ? 1.8f : .9f, .65f)),
+                        new Color(.82f, .65f, .43f, .37f * fade));
+            }
+
+            foreach (Vector2 grate in Grates)
+            {
+                if (!_visible.HasPoint(grate)) continue;
+                float heat = .06f + .024f * Mathf.Sin(_time * 2.34f + grate.X);
+                Cloud(grate, 96f, 32f, new Color(1f, .38f, .09f, heat));
+                float t = Mathf.PosMod(_time * .27f + grate.Y * .07f, 1f);
+                Vector2 drift = new(-35f * t * t, -23f * t);
+                Cloud(grate + drift, 38f + 27f * t, 12f + 18f * t,
+                    new Color(.61f, .56f, .49f, .089f * Mathf.Sin(t * Mathf.Pi)));
+            }
+
+            foreach (Vector2 vent in Vents)
+                if (_visible.HasPoint(vent)) Smoke(vent, 1f);
+            foreach (Vector2 wreck in Smouldering)
+            {
+                if (!_visible.HasPoint(wreck)) continue;
+                Smoke(wreck, .46f);
+                Beacon(wreck, .38f + .22f * Mathf.Sin(11f * _time + wreck.X));
+            }
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                for (int k = -600; k <= 600; k += 240)
+                {
+                    float t = _time * 2.76f + k * .007f + side;
+                    float brightness = Mathf.Sin(t) > .5f ? .96f : .38f;
+                    if (Mathf.Sin(t * .83f) * Mathf.Cos(t * 17f) > .84f) brightness = .14f;
+                    Beacon(new Vector2(k, side * 686f - 6f), brightness);
+                    Beacon(new Vector2(side * 685f, k), brightness);
+                }
+            }
+        }
+
+        private void Smoke(Vector2 p, float scale)
+        {
+            for (int i = 0; i < 7; i++)
+            {
+                float t = Mathf.PosMod(_time * .23f + p.X * .13f + i / 7f, 1f);
+                float width = (12f + t * 42f) * scale;
+                Vector2 drift = new(-46f * t * t + 4f * Mathf.Sin(8f * t + _time), -57f * t);
+                Cloud(p + drift * scale, width, width * .89f, new Color(.082f, .084f, .10f, .41f * (1f - t)));
+            }
+        }
+
+        private void Beacon(Vector2 p, float brightness)
+        {
+            if (!_visible.HasPoint(p)) return;
+            Cloud(p, 24f, 18f, new Color(1f, .37f, .08f, brightness * .34f));
+            DrawRect(new Rect2(p - Vector2.One, 2f * Vector2.One), new Color(1f, .56f, .19f, brightness));
+        }
+
+        private void Cloud(Vector2 p, float width, float height, Color tint)
+        {
+            if (Wisp == null) return;
+            Vector2 size = new(width, height);
+            DrawTextureRect(Wisp, new Rect2(p - size * .5f, size), false, tint);
         }
     }
 }

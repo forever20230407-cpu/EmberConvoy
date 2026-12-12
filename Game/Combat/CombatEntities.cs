@@ -105,6 +105,7 @@ public sealed class VisualEffectEntity
 {
     public bool Active;
     public EffectKind Kind;
+    public bool IsArc;
     public Vector2 StartPos;
     public Vector2 EndPos;
     public Vector2 Velocity;

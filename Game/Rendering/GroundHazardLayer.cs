@@ -9,7 +9,7 @@ namespace ConvoyArena.Rendering;
 /// <summary>
 /// 统一地面危险域渲染层（ZIndex = -25，位于地砖/弹坑之上、单位阴影与车体之下）：
 /// 将全部酸液毒气池、飞行中酸液落点与自爆怪热浪预警打包进 RGBAFloat 数据纹理，
-/// 通过 Smooth-Union SDF 着色器在单次绘制中无缝融合重叠区域，彻底消除廉价几何圈圈叠加。
+/// 按相交包围盒合并绘制，SDF 融合重叠区域并保留可读的实际危险边界。
 /// </summary>
 public partial class GroundHazardLayer : Node2D
 {
@@ -28,7 +28,8 @@ public partial class GroundHazardLayer : Node2D
     private ImageTexture _dataTexture = null!;
     private ShaderMaterial? _shaderMaterial;
 
-    private Rect2 _drawBounds;
+    private readonly Rect2[] _regions = new Rect2[MaxAcid + MaxLanding + MaxBoomer];
+    private int _regionCount;
     private bool _hasHazards;
 
     public void Initialize()
@@ -73,14 +74,10 @@ public partial class GroundHazardLayer : Node2D
         Vector2 cullHalfSize = GetViewportRect().Size * 0.5f / Mathf.Max(0.25f, zoomScalar) + new Vector2(120f, 120f);
         var cullRect = new Rect2(cameraCenter - cullHalfSize, cullHalfSize * 2f);
 
-        float minX = float.PositiveInfinity;
-        float minY = float.PositiveInfinity;
-        float maxX = float.NegativeInfinity;
-        float maxY = float.NegativeInfinity;
-
-        int acidCount = PackAcidPools(acidPools, cullRect, ref minX, ref minY, ref maxX, ref maxY);
-        int landingCount = PackIncomingAcidLandings(projectiles, cullRect, ref minX, ref minY, ref maxX, ref maxY);
-        int boomerCount = PackPrimedBoomers(enemies, cullRect, ref minX, ref minY, ref maxX, ref maxY);
+        _regionCount = 0;
+        int acidCount = PackAcidPools(acidPools, cullRect);
+        int landingCount = PackIncomingAcidLandings(projectiles, cullRect);
+        int boomerCount = PackPrimedBoomers(enemies, cullRect);
 
         if (acidCount == 0 && landingCount == 0 && boomerCount == 0)
         {
@@ -93,15 +90,6 @@ public partial class GroundHazardLayer : Node2D
             return;
         }
 
-        var hazardBounds = new Rect2(minX, minY, maxX - minX, maxY - minY);
-        Rect2 clippedBounds = hazardBounds.Intersection(cullRect);
-        if (clippedBounds.Size.X <= 0.5f || clippedBounds.Size.Y <= 0.5f)
-        {
-            _hasHazards = false;
-            Visible = false;
-            return;
-        }
-
         Buffer.BlockCopy(_floatBuffer, 0, _byteBuffer, 0, _byteBuffer.Length);
         _dataImage.SetData(TexWidth, TexHeight, false, Image.Format.Rgbaf, _byteBuffer);
         _dataTexture.Update(_dataImage);
@@ -111,7 +99,6 @@ public partial class GroundHazardLayer : Node2D
         _shaderMaterial.SetShaderParameter("boomer_count", boomerCount);
         _shaderMaterial.SetShaderParameter("u_time", elapsedTime);
 
-        _drawBounds = clippedBounds;
         _hasHazards = true;
         Visible = true;
         QueueRedraw();
@@ -119,19 +106,13 @@ public partial class GroundHazardLayer : Node2D
 
     public override void _Draw()
     {
-        if (_hasHazards && _drawBounds.Size.X > 0.5f && _drawBounds.Size.Y > 0.5f)
-        {
-            DrawRect(_drawBounds, Colors.White);
-        }
+        for (int i = 0; i < _regionCount; i++)
+            DrawRect(_regions[i], Colors.White);
     }
 
     private int PackAcidPools(
         AcidPoolEntity[] acidPools,
-        Rect2 cullRect,
-        ref float minX,
-        ref float minY,
-        ref float maxX,
-        ref float maxY)
+        Rect2 cullRect)
     {
         int count = 0;
         for (int i = 0; i < acidPools.Length && count < MaxAcid; i++)
@@ -148,20 +129,16 @@ public partial class GroundHazardLayer : Node2D
                 continue;
             }
 
-            float splashT = Mathf.Clamp(pool.Age / 0.22f, 0f, 1f);
-            float splashCurve = 1f - Mathf.Pow(1f - splashT, 3f);
-            float effectiveRadius = pool.Radius * Mathf.Lerp(0.32f, 1.0f, splashCurve);
-
             float remaining = Mathf.Max(0f, pool.Duration - pool.Age);
             float fadeIn = Mathf.Clamp(pool.Age / 0.14f, 0f, 1f);
             float fadeOutErode = Mathf.Clamp(remaining / 1.10f, 0f, 1f);
-            float lifeAlpha = fadeIn * Mathf.Clamp(remaining / 0.28f, 0f, 1f);
+            float lifeAlpha = (.60f + .40f * fadeIn) * (.47f + .53f * Mathf.Clamp(remaining / .28f, 0f, 1f));
             float splashEnergy = Mathf.Clamp(1f - pool.Age / 0.42f, 0f, 1f);
 
-            WriteTexel(count, 0, pool.Position.X, pool.Position.Y, effectiveRadius, lifeAlpha);
+            WriteTexel(count, 0, pool.Position.X, pool.Position.Y, pool.Radius, lifeAlpha);
             WriteTexel(count, 1, pool.Age, fadeOutErode, pool.Seed, splashEnergy);
 
-            ExpandBounds(pool.Position, effectiveRadius + 18f, ref minX, ref minY, ref maxX, ref maxY);
+            IncludeRegion(pool.Position, pool.Radius + 18f);
             count++;
         }
 
@@ -170,11 +147,7 @@ public partial class GroundHazardLayer : Node2D
 
     private int PackIncomingAcidLandings(
         ProjectileEntity[] projectiles,
-        Rect2 cullRect,
-        ref float minX,
-        ref float minY,
-        ref float maxX,
-        ref float maxY)
+        Rect2 cullRect)
     {
         int count = 0;
         for (int i = 0; i < projectiles.Length && count < MaxLanding; i++)
@@ -198,7 +171,7 @@ public partial class GroundHazardLayer : Node2D
             WriteTexel(count, 2, proj.TargetPos.X, proj.TargetPos.Y, radius, progress);
             WriteTexel(count, 3, seed, heightRatio, 0f, 0f);
 
-            ExpandBounds(proj.TargetPos, radius + 14f, ref minX, ref minY, ref maxX, ref maxY);
+            IncludeRegion(proj.TargetPos, radius + 14f);
             count++;
         }
 
@@ -207,11 +180,7 @@ public partial class GroundHazardLayer : Node2D
 
     private int PackPrimedBoomers(
         EnemyEntity[] enemies,
-        Rect2 cullRect,
-        ref float minX,
-        ref float minY,
-        ref float maxX,
-        ref float maxY)
+        Rect2 cullRect)
     {
         int count = 0;
         for (int i = 0; i < enemies.Length; i++)
@@ -260,10 +229,14 @@ public partial class GroundHazardLayer : Node2D
             _boomerFuseTimers[slot] = enemy.FuseTimer;
             WriteTexel(slot, 4, enemy.Position.X, enemy.Position.Y, radius, fuseProgress);
             WriteTexel(slot, 5, i * 1.618f, enemy.JumpZ, 0f, 0f);
-
-            ExpandBounds(enemy.Position, radius + 16f, ref minX, ref minY, ref maxX, ref maxY);
         }
 
+        // 只处理实际保留的槽位，避免被替换的预警扩大可见区。
+        for (int i = 0; i < count; i++)
+        {
+            int offset = (4 * TexWidth + i) * 4;
+            IncludeRegion(new Vector2(_floatBuffer[offset], _floatBuffer[offset + 1]), _floatBuffer[offset + 2] + 16f);
+        }
         return count;
     }
 
@@ -285,17 +258,23 @@ public partial class GroundHazardLayer : Node2D
         return dx * dx + dy * dy <= radius * radius;
     }
 
-    private static void ExpandBounds(
-        Vector2 center,
-        float radius,
-        ref float minX,
-        ref float minY,
-        ref float maxX,
-        ref float maxY)
+    private void IncludeRegion(Vector2 center, float radius)
     {
-        minX = Mathf.Min(minX, center.X - radius);
-        minY = Mathf.Min(minY, center.Y - radius);
-        maxX = Mathf.Max(maxX, center.X + radius);
-        maxY = Mathf.Max(maxY, center.Y + radius);
+        // 两处相距很远的小滩不必令整屏运行逐像素噪声和距离场。合并相交包围盒，
+        // 每次扩大后重新检查，保证最终矩形互不重叠，同一像素只混合一次。
+        var half = new Vector2(radius, radius);
+        var next = new Rect2(center - half, half * 2f);
+        for (int i = 0; i < _regionCount;)
+        {
+            if (!_regions[i].Intersects(next))
+            {
+                i++;
+                continue;
+            }
+            next = next.Merge(_regions[i]);
+            _regions[i] = _regions[--_regionCount];
+            i = 0;
+        }
+        _regions[_regionCount++] = next;
     }
 }

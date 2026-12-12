@@ -27,6 +27,9 @@ public sealed class CombatSystem
     public AcidPoolEntity[] AcidPools { get; } = CreatePool<AcidPoolEntity>(MaxAcidPools);
     public VisualEffectEntity[] Effects => _vfx.Effects;
 
+    // 独立于地面战斗坐标的投影发射点，-1 表示主车，其余为车厢挂点索引。
+    public Func<ConvoyUnit, int, Vector2>? VisualOutlet { get; set; }
+
     private readonly CombatVfxSystem _vfx = new(MaxEffects);
     private readonly List<int> _queryBuffer = new(96);
     private readonly List<int> _aoeBuffer = new(96);
@@ -337,6 +340,7 @@ public sealed class CombatSystem
         tractor.TurretRecoil = spec.TurretRecoil;
 
         Vector2 muzzle = tractor.GetMuzzleWorldPos();
+        Vector2 visualMuzzle = VisualOutlet?.Invoke(tractor, -1) ?? muzzle;
         Vector2 clampedOffset = toCursor.LimitLength(tractor.TractorManualRange);
         Vector2 targetPos = arena.ClampPoint(tractor.Position + clampedOffset, CombatConfig.Turret.ManualTargetArenaMargin);
 
@@ -345,8 +349,9 @@ public sealed class CombatSystem
         float damage = tractor.TractorManualDamage;
         float splashRadius = tractor.TractorManualSplashRadius;
 
-        _vfx.SpawnMuzzleFlash(muzzle, muzzle + aimDir * 14f, 10f, 0.09f, tractor.AccentColor);
-        _vfx.SpawnMuzzleBlast(muzzle, aimDir);
+        Vector2 flashEnd = spec.TargetedNova != null ? visualMuzzle : visualMuzzle + aimDir * 14f;
+        _vfx.SpawnMuzzleFlash(visualMuzzle, flashEnd, 10f, 0.09f, tractor.TractorTurret?.Def.AccentColor ?? tractor.AccentColor);
+        _vfx.SpawnMuzzleBlast(visualMuzzle, aimDir, spec.Beam != null || spec.TargetedNova != null);
 
         float shakeToRequest = spec.FireShake;
 
@@ -355,6 +360,7 @@ public sealed class CombatSystem
             FireBeamAttack(
                 spec.Beam,
                 muzzle,
+                visualMuzzle,
                 aimDir,
                 tractor.TractorManualRange,
                 damage,
@@ -367,19 +373,19 @@ public sealed class CombatSystem
 
         if (spec.Volley != null)
         {
-            FireProjectileVolley(spec.Volley, muzzle, aimDir, damage, splashRadius, applyBurn, applyChain);
+            FireProjectileVolley(spec.Volley, muzzle, visualMuzzle, aimDir, damage, splashRadius, applyBurn, applyChain);
         }
 
         if (spec.Mortar != null)
         {
-            FireMortarArc(spec.Mortar, muzzle, targetPos, damage, splashRadius, applyBurn, applyChain);
+            FireMortarArc(spec.Mortar, muzzle, visualMuzzle, targetPos, damage, splashRadius, applyBurn, applyChain);
         }
 
         if (spec.TargetedNova != null)
         {
             (int novaHits, int novaKills) = FireTargetedNova(
                 spec.TargetedNova,
-                muzzle,
+                visualMuzzle,
                 targetPos,
                 splashRadius,
                 damage,
@@ -466,14 +472,16 @@ public sealed class CombatSystem
             tractor.TractorAutoFireInterval / effectiveFireRate);
         tractor.TurretRecoil = CombatConfig.Turret.TractorAutoRecoil;
 
+        Vector2 muzzle = tractor.GetMuzzleWorldPos();
         FireWeaponPattern(
             weapon: tractor.TractorAutoWeapon,
             unitPosition: tractor.Position,
-            muzzle: tractor.GetMuzzleWorldPos(),
+            muzzle: muzzle,
+            visualMuzzle: VisualOutlet?.Invoke(tractor, -1) ?? muzzle,
             turretAngle: tractor.TurretAngle,
             weaponRange: tractor.TractorAutoRange,
             damage: tractor.TractorAutoBaseDamage,
-            accentColor: tractor.AccentColor,
+            accentColor: tractor.TractorTurret?.Def.AccentColor ?? tractor.AccentColor,
             applyBurn: tractor.BuffElementLevel >= 1,
             applyChain: tractor.BuffElementLevel >= 2,
             targetIndex: targetIndex,
@@ -543,6 +551,7 @@ public sealed class CombatSystem
                 weapon: mod.Def.Weapon,
                 unitPosition: mountWorldPos,
                 muzzle: muzzle,
+                visualMuzzle: VisualOutlet?.Invoke(carriage, s) ?? muzzle,
                 turretAngle: aimAngle,
                 weaponRange: range,
                 damage: damage,
@@ -558,6 +567,7 @@ public sealed class CombatSystem
         WeaponPattern weapon,
         Vector2 unitPosition,
         Vector2 muzzle,
+        Vector2 visualMuzzle,
         float turretAngle,
         float weaponRange,
         float damage,
@@ -573,15 +583,17 @@ public sealed class CombatSystem
             ? toTarget.Normalized()
             : Vector2.FromAngle(turretAngle);
 
-        _vfx.SpawnMuzzleFlash(muzzle, muzzle, 5.2f, 0.06f, accentColor);
-
         WeaponFireSpec spec = WeaponConfig.GetAutoWeapon(weapon);
+        bool pulse = spec.Pulse != null || weapon == WeaponPattern.ArcZap;
+        Vector2 flashEnd = pulse ? visualMuzzle : visualMuzzle + aimDir * 9f;
+        _vfx.SpawnMuzzleFlash(visualMuzzle, flashEnd, 5.2f, 0.06f, accentColor);
 
         if (spec.Beam != null)
         {
             FireBeamAttack(
                 spec.Beam,
                 muzzle,
+                visualMuzzle,
                 aimDir,
                 weaponRange,
                 damage,
@@ -594,12 +606,12 @@ public sealed class CombatSystem
 
         if (spec.Volley != null)
         {
-            FireProjectileVolley(spec.Volley, muzzle, aimDir, damage, unitSplashRadius: null, applyBurn, applyChain);
+            FireProjectileVolley(spec.Volley, muzzle, visualMuzzle, aimDir, damage, unitSplashRadius: null, applyBurn, applyChain);
         }
 
         if (spec.Mortar != null)
         {
-            FireMortarArc(spec.Mortar, muzzle, target.Position, damage, unitSplashRadius: null, applyBurn, applyChain);
+            FireMortarArc(spec.Mortar, muzzle, visualMuzzle, target.Position, damage, unitSplashRadius: null, applyBurn, applyChain);
         }
 
         if (spec.Pulse != null)
@@ -613,6 +625,7 @@ public sealed class CombatSystem
     private void FireProjectileVolley(
         ProjectileVolleySpec spec,
         Vector2 muzzle,
+        Vector2 visualMuzzle,
         Vector2 aimDir,
         float baseDamage,
         float? unitSplashRadius,
@@ -652,13 +665,15 @@ public sealed class CombatSystem
                 applyBurn: applyBurn,
                 applyChainLightning: applyChain,
                 homing: spec.Homing,
-                knockback: spec.Knockback);
+                knockback: spec.Knockback,
+                launchVisualOffset: visualMuzzle - spawnPos);
         }
     }
 
     private void FireMortarArc(
         MortarArcSpec spec,
         Vector2 muzzle,
+        Vector2 visualMuzzle,
         Vector2 targetPos,
         float damage,
         float? unitSplashRadius,
@@ -690,12 +705,14 @@ public sealed class CombatSystem
             targetPos: targetPos,
             knockback: spec.Knockback,
             launchVelZ: spec.LaunchVelZ,
-            isManualArtillery: spec.IsHeavyArtillery);
+            isManualArtillery: spec.IsHeavyArtillery,
+            launchVisualOffset: visualMuzzle - muzzle);
     }
 
     private void FireBeamAttack(
         BeamAttackSpec spec,
         Vector2 muzzle,
+        Vector2 visualMuzzle,
         Vector2 aimDir,
         float weaponRange,
         float damage,
@@ -713,7 +730,7 @@ public sealed class CombatSystem
         if (spec.PiercingHalfWidth > 0f)
         {
             Vector2 beamEnd = muzzle + aimDir * weaponRange;
-            _vfx.SpawnBeam(muzzle, beamEnd, spec.Color, spec.VisualWidth, spec.DurationSec);
+            _vfx.SpawnBeam(visualMuzzle, beamEnd, spec.Color, spec.VisualWidth, spec.DurationSec, arc: false);
             DamageEnemiesAlongLine(muzzle, beamEnd, spec.PiercingHalfWidth, damage, ignite, enemies);
 
             if (chainJumps > 0 && targetIndex >= 0)
@@ -728,7 +745,7 @@ public sealed class CombatSystem
             return;
         }
 
-        _vfx.SpawnBeam(muzzle, targetPos, spec.Color, spec.VisualWidth, spec.DurationSec);
+        _vfx.SpawnBeam(visualMuzzle, targetPos, spec.Color, spec.VisualWidth, spec.DurationSec, arc: spec.ApplySlow);
         enemies.ApplyDamage(targetIndex, damage, ignite, spec.ApplySlow, aimDir);
 
         if (chainJumps > 0)
@@ -769,7 +786,7 @@ public sealed class CombatSystem
 
     private (int HitCount, int KillCount) FireTargetedNova(
         TargetedNovaSpec spec,
-        Vector2 muzzle,
+        Vector2 visualMuzzle,
         Vector2 targetPos,
         float splashRadius,
         float damage,
@@ -777,7 +794,7 @@ public sealed class CombatSystem
         EnemySystem enemies,
         GroundDecalLayer decals)
     {
-        _vfx.SpawnBeam(muzzle, targetPos, spec.BeamColor, spec.BeamWidth, spec.BeamDurationSec);
+        _vfx.SpawnBeam(visualMuzzle, targetPos, spec.BeamColor, spec.BeamWidth, spec.BeamDurationSec);
         _vfx.SpawnExplosionFlash(
             targetPos,
             spec.FlashStartRadius,

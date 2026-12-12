@@ -1,779 +1,439 @@
 {
   "vehicles": {
     "ram_t1": {
-      "enabled": true,
-      "display_name": "撞击 I · 废土推土皮卡 [3D像素 80px]",
-      "subtitle": "Blender 3D 像素化 32向 (80px + 1px描边) | ram_t1",
-      "voxel_compare_key": "ram_t1",
       "pixel_art": true,
       "directions": 32,
       "anim_frames": 1,
       "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 15.0,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
       "chassis": {
         "texture": "ram_t1_px_chassis_32dir.png",
-        "frame_w": 80,
-        "frame_h": 80,
-        "ortho_scale": 6.2
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
       },
+      "collision_radius": 16.5,
+      "hitch_x": 2.36,
+      "hitch_z": 0.52,
+      "pivot_x": -0.86,
+      "pivot_y": 0,
+      "pivot_z": 2.06,
       "turret": {
         "texture": "ram_t1_px_turret_32dir.png",
-        "frame_w": 50,
-        "frame_h": 50,
-        "ortho_scale": 3.875,
-        "pivot_x": -1.04,
-        "pivot_y": 0.0,
-        "pivot_z": 1.6
-      }
-    },
-    "ram_t2": {
-      "enabled": true,
-      "display_name": "撞击 II · 锯齿装甲推土机",
-      "subtitle": "Blender 3D 像素化 32向 (96px + 1px描边) | ram_t2",
-      "voxel_compare_key": "ram_t2",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 20.0,
-      "chassis": {
-        "texture": "ram_t2_px_chassis_32dir.png",
-        "frame_w": 96,
-        "frame_h": 96,
-        "ortho_scale": 7.44
-      },
-      "turret": {
-        "texture": "ram_t2_px_turret_32dir.png",
-        "frame_w": 56,
-        "frame_h": 56,
-        "ortho_scale": 4.34,
-        "pivot_x": -0.65,
-        "pivot_y": 0.0,
-        "pivot_z": 2.02
-      }
-    },
-    "ram_t3": {
-      "enabled": true,
-      "display_name": "撞击 III · 末日破城猛犸",
-      "subtitle": "Blender 3D 像素化 32向 (112px + 1px描边) | ram_t3",
-      "voxel_compare_key": "ram_t3",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 26.0,
-      "chassis": {
-        "texture": "ram_t3_px_chassis_32dir.png",
-        "frame_w": 112,
-        "frame_h": 112,
-        "ortho_scale": 8.68
-      },
-      "turret": {
-        "texture": "ram_t3_px_turret_32dir.png",
-        "frame_w": 68,
-        "frame_h": 68,
-        "ortho_scale": 5.27,
-        "pivot_x": -0.55,
-        "pivot_y": 0.0,
-        "pivot_z": 2.38
-      }
-    },
-    "dps_t1": {
-      "enabled": true,
-      "display_name": "火力 I · 双联机枪吉普",
-      "subtitle": "Blender 3D 像素化 32向 (76px + 1px描边) | dps_t1",
-      "voxel_compare_key": "dps_t1",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 13.0,
-      "chassis": {
-        "texture": "dps_t1_px_chassis_32dir.png",
-        "frame_w": 76,
-        "frame_h": 76,
-        "ortho_scale": 5.89
-      },
-      "turret": {
-        "texture": "dps_t1_px_turret_32dir.png",
-        "frame_w": 52,
-        "frame_h": 52,
-        "ortho_scale": 4.03,
-        "pivot_x": -0.35,
-        "pivot_y": 0.0,
-        "pivot_z": 1.56
-      }
-    },
-    "dps_t2": {
-      "enabled": true,
-      "display_name": "火力 II · 六管加特林战车",
-      "subtitle": "Blender 3D 像素化 32向 (92px + 1px描边) | dps_t2",
-      "voxel_compare_key": "dps_t2",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 17.0,
-      "chassis": {
-        "texture": "dps_t2_px_chassis_32dir.png",
-        "frame_w": 92,
-        "frame_h": 92,
-        "ortho_scale": 7.13
-      },
-      "turret": {
-        "texture": "dps_t2_px_turret_32dir.png",
-        "frame_w": 64,
-        "frame_h": 64,
-        "ortho_scale": 4.96,
-        "pivot_x": -0.52,
-        "pivot_y": 0.0,
-        "pivot_z": 1.88
-      }
-    },
-    "dps_t3": {
-      "enabled": true,
-      "display_name": "火力 III · 烈焰导弹激光堡垒",
-      "subtitle": "Blender 3D 像素化 32向 (112px + 1px描边) | dps_t3",
-      "voxel_compare_key": "dps_t3",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 23.0,
-      "chassis": {
-        "texture": "dps_t3_px_chassis_32dir.png",
-        "frame_w": 112,
-        "frame_h": 112,
-        "ortho_scale": 8.68
-      },
-      "turret": {
-        "texture": "dps_t3_px_turret_32dir.png",
-        "frame_w": 76,
-        "frame_h": 76,
-        "ortho_scale": 5.89,
-        "pivot_x": -0.35,
-        "pivot_y": 0.0,
-        "pivot_z": 2.24
-      }
-    },
-    "eng_t1": {
-      "enabled": true,
-      "display_name": "工程 I · 磁力拾荒货车",
-      "subtitle": "Blender 3D 像素化 32向 (78px + 1px描边) | eng_t1",
-      "voxel_compare_key": "eng_t1",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 14.0,
-      "chassis": {
-        "texture": "eng_t1_px_chassis_32dir.png",
-        "frame_w": 78,
-        "frame_h": 78,
-        "ortho_scale": 6.045
-      },
-      "turret": {
-        "texture": "eng_t1_px_turret_32dir.png",
-        "frame_w": 50,
-        "frame_h": 50,
-        "ortho_scale": 3.875,
-        "pivot_x": -0.78,
-        "pivot_y": 0.0,
-        "pivot_z": 1.78
-      }
-    },
-    "eng_t2": {
-      "enabled": true,
-      "display_name": "工程 II · 重型磁能回收车",
-      "subtitle": "Blender 3D 像素化 32向 (94px + 1px描边) | eng_t2",
-      "voxel_compare_key": "eng_t2",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 18.0,
-      "chassis": {
-        "texture": "eng_t2_px_chassis_32dir.png",
-        "frame_w": 94,
-        "frame_h": 94,
-        "ortho_scale": 7.285
-      },
-      "turret": {
-        "texture": "eng_t2_px_turret_32dir.png",
-        "frame_w": 60,
-        "frame_h": 60,
-        "ortho_scale": 4.65,
-        "pivot_x": -0.82,
-        "pivot_y": 0.0,
-        "pivot_z": 2.02
-      }
-    },
-    "eng_t3": {
-      "enabled": true,
-      "display_name": "工程 III · 移动熔炉母舰",
-      "subtitle": "Blender 3D 像素化 32向 (112px + 1px描边) | eng_t3",
-      "voxel_compare_key": "eng_t3",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 24.0,
-      "chassis": {
-        "texture": "eng_t3_px_chassis_32dir.png",
-        "frame_w": 112,
-        "frame_h": 112,
-        "ortho_scale": 8.68
-      },
-      "turret": {
-        "texture": "eng_t3_px_turret_32dir.png",
-        "frame_w": 72,
-        "frame_h": 72,
-        "ortho_scale": 5.58,
-        "pivot_x": -0.3,
-        "pivot_y": 0.0,
-        "pivot_z": 2.26
-      }
-    },
-    "sup_t1": {
-      "enabled": true,
-      "display_name": "辅助 I · 战地维修脉冲车",
-      "subtitle": "Blender 3D 像素化 32向 (76px + 1px描边) | sup_t1",
-      "voxel_compare_key": "sup_t1",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 13.0,
-      "chassis": {
-        "texture": "sup_t1_px_chassis_32dir.png",
-        "frame_w": 76,
-        "frame_h": 76,
-        "ortho_scale": 5.89
-      },
-      "turret": {
-        "texture": "sup_t1_px_turret_32dir.png",
-        "frame_w": 50,
-        "frame_h": 50,
-        "ortho_scale": 3.875,
-        "pivot_x": -0.2,
-        "pivot_y": 0.0,
-        "pivot_z": 1.74
-      }
-    },
-    "sup_t2": {
-      "enabled": true,
-      "display_name": "辅助 II · 超频充能中继车",
-      "subtitle": "Blender 3D 像素化 32向 (92px + 1px描边) | sup_t2",
-      "voxel_compare_key": "sup_t2",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 17.0,
-      "chassis": {
-        "texture": "sup_t2_px_chassis_32dir.png",
-        "frame_w": 92,
-        "frame_h": 92,
-        "ortho_scale": 7.13
-      },
-      "turret": {
-        "texture": "sup_t2_px_turret_32dir.png",
-        "frame_w": 58,
-        "frame_h": 58,
-        "ortho_scale": 4.495,
-        "pivot_x": -0.42,
-        "pivot_y": 0.0,
-        "pivot_z": 1.96
-      }
-    },
-    "sup_t3": {
-      "enabled": true,
-      "display_name": "辅助 III · 末日指挥光棱车",
-      "subtitle": "Blender 3D 像素化 32向 (112px + 1px描边) | sup_t3",
-      "voxel_compare_key": "sup_t3",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 23.0,
-      "chassis": {
-        "texture": "sup_t3_px_chassis_32dir.png",
-        "frame_w": 112,
-        "frame_h": 112,
-        "ortho_scale": 8.68
-      },
-      "turret": {
-        "texture": "sup_t3_px_turret_32dir.png",
-        "frame_w": 70,
-        "frame_h": 70,
-        "ortho_scale": 5.425,
-        "pivot_x": -0.3,
-        "pivot_y": 0.0,
-        "pivot_z": 2.2
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": 1.93,
+        "outlet_z": 0.65
       }
     },
     "car_gun_t1": {
-      "enabled": true,
-      "display_name": "火力副车 I · 弹药机枪拖车",
-      "subtitle": "Blender 3D 像素化 32向 (76px + 1px描边) | car_gun_t1",
-      "voxel_compare_key": "car_gun_t1",
       "pixel_art": true,
       "directions": 32,
       "anim_frames": 1,
       "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 13.0,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
       "chassis": {
         "texture": "car_gun_t1_px_chassis_32dir.png",
-        "frame_w": 76,
-        "frame_h": 76,
-        "ortho_scale": 5.89
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
       },
+      "collision_radius": 14,
+      "hitch_x": 1.87,
+      "hitch_z": 0.52,
+      "pivot_x": -0.22,
+      "pivot_y": 0,
+      "pivot_z": 1.38,
       "turret": {
         "texture": "car_gun_t1_px_turret_32dir.png",
-        "frame_w": 52,
-        "frame_h": 52,
-        "ortho_scale": 4.03,
-        "pivot_x": -0.22,
-        "pivot_y": 0.0,
-        "pivot_z": 1.38
-      }
-    },
-    "car_gun_t2": {
-      "enabled": true,
-      "display_name": "火力副车 II · 加特林重装拖车",
-      "subtitle": "Blender 3D 像素化 32向 (92px + 1px描边) | car_gun_t2",
-      "voxel_compare_key": "car_gun_t2",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 17.0,
-      "chassis": {
-        "texture": "car_gun_t2_px_chassis_32dir.png",
-        "frame_w": 92,
-        "frame_h": 92,
-        "ortho_scale": 7.13
-      },
-      "turret": {
-        "texture": "car_gun_t2_px_turret_32dir.png",
-        "frame_w": 64,
-        "frame_h": 64,
-        "ortho_scale": 4.96,
-        "pivot_x": -0.26,
-        "pivot_y": 0.0,
-        "pivot_z": 1.66
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": 1.88,
+        "outlet_z": 0.61
       }
     },
     "car_gun_t3": {
-      "enabled": true,
-      "display_name": "火力副车 III · 激光导弹武器驳车",
-      "subtitle": "Blender 3D 像素化 32向 (112px + 1px描边) | car_gun_t3",
-      "voxel_compare_key": "car_gun_t3",
       "pixel_art": true,
       "directions": 32,
       "anim_frames": 1,
       "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 23.0,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
       "chassis": {
         "texture": "car_gun_t3_px_chassis_32dir.png",
-        "frame_w": 112,
-        "frame_h": 112,
-        "ortho_scale": 8.68
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
       },
+      "collision_radius": 19,
+      "hitch_x": 2.26,
+      "hitch_z": 0.52,
+      "pivot_x": -0.28,
+      "pivot_y": 0,
+      "pivot_z": 1.92,
       "turret": {
         "texture": "car_gun_t3_px_turret_32dir.png",
-        "frame_w": 76,
-        "frame_h": 76,
-        "ortho_scale": 5.89,
-        "pivot_x": -0.28,
-        "pivot_y": 0.0,
-        "pivot_z": 1.92
-      }
-    },
-    "car_saw_t1": {
-      "enabled": true,
-      "display_name": "锯刃副车 I · 双翼圆锯拖车",
-      "subtitle": "Blender 3D 像素化 32向 (80px + 1px描边) | car_saw_t1",
-      "voxel_compare_key": "car_saw_t1",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 15.0,
-      "chassis": {
-        "texture": "car_saw_t1_px_chassis_32dir.png",
-        "frame_w": 80,
-        "frame_h": 80,
-        "ortho_scale": 6.2
-      },
-      "turret": {
-        "texture": "car_saw_t1_px_turret_32dir.png",
-        "frame_w": 50,
-        "frame_h": 50,
-        "ortho_scale": 3.875,
-        "pivot_x": -0.22,
-        "pivot_y": 0.0,
-        "pivot_z": 1.46
-      }
-    },
-    "car_saw_t2": {
-      "enabled": true,
-      "display_name": "锯刃副车 II · 履带双锯绞肉拖车",
-      "subtitle": "Blender 3D 像素化 32向 (96px + 1px描边) | car_saw_t2",
-      "voxel_compare_key": "car_saw_t2",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 20.0,
-      "chassis": {
-        "texture": "car_saw_t2_px_chassis_32dir.png",
-        "frame_w": 96,
-        "frame_h": 96,
-        "ortho_scale": 7.44
-      },
-      "turret": {
-        "texture": "car_saw_t2_px_turret_32dir.png",
-        "frame_w": 56,
-        "frame_h": 56,
-        "ortho_scale": 4.34,
-        "pivot_x": -0.26,
-        "pivot_y": 0.0,
-        "pivot_z": 1.76
-      }
-    },
-    "car_saw_t3": {
-      "enabled": true,
-      "display_name": "锯刃副车 III · 碎骨熔炉巨锯拖车",
-      "subtitle": "Blender 3D 像素化 32向 (112px + 1px描边) | car_saw_t3",
-      "voxel_compare_key": "car_saw_t3",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 25.0,
-      "chassis": {
-        "texture": "car_saw_t3_px_chassis_32dir.png",
-        "frame_w": 112,
-        "frame_h": 112,
-        "ortho_scale": 8.68
-      },
-      "turret": {
-        "texture": "car_saw_t3_px_turret_32dir.png",
-        "frame_w": 68,
-        "frame_h": 68,
-        "ortho_scale": 5.27,
-        "pivot_x": -0.24,
-        "pivot_y": 0.0,
-        "pivot_z": 2.04
-      }
-    },
-    "car_gen_t1": {
-      "enabled": true,
-      "display_name": "能源副车 I · 磁力发电拖车",
-      "subtitle": "Blender 3D 像素化 32向 (78px + 1px描边) | car_gen_t1",
-      "voxel_compare_key": "car_gen_t1",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 14.0,
-      "chassis": {
-        "texture": "car_gen_t1_px_chassis_32dir.png",
-        "frame_w": 78,
-        "frame_h": 78,
-        "ortho_scale": 6.045
-      },
-      "turret": {
-        "texture": "car_gen_t1_px_turret_32dir.png",
-        "frame_w": 50,
-        "frame_h": 50,
-        "ortho_scale": 3.875,
-        "pivot_x": -0.18,
-        "pivot_y": 0.0,
-        "pivot_z": 1.54
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": 1.91,
+        "outlet_z": 0.59
       }
     },
     "car_gen_t2": {
-      "enabled": true,
-      "display_name": "能源副车 II · 聚变反应堆拖车",
-      "subtitle": "Blender 3D 像素化 32向 (94px + 1px描边) | car_gen_t2",
-      "voxel_compare_key": "car_gen_t2",
       "pixel_art": true,
       "directions": 32,
       "anim_frames": 1,
       "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 18.0,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
       "chassis": {
         "texture": "car_gen_t2_px_chassis_32dir.png",
-        "frame_w": 94,
-        "frame_h": 94,
-        "ortho_scale": 7.285
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
       },
-      "turret": {
-        "texture": "car_gen_t2_px_turret_32dir.png",
-        "frame_w": 60,
-        "frame_h": 60,
-        "ortho_scale": 4.65,
-        "pivot_x": -0.22,
-        "pivot_y": 0.0,
-        "pivot_z": 1.82
-      }
+      "collision_radius": 16,
+      "hitch_x": 2.03,
+      "hitch_z": 0.52,
+      "pivot_x": -0.22,
+      "pivot_y": 0,
+      "pivot_z": 1.82
     },
-    "car_gen_t3": {
-      "enabled": true,
-      "display_name": "能源副车 III · 核熔炉工程巨驳",
-      "subtitle": "Blender 3D 像素化 32向 (112px + 1px描边) | car_gen_t3",
-      "voxel_compare_key": "car_gen_t3",
+    "car_saw_t2": {
       "pixel_art": true,
       "directions": 32,
       "anim_frames": 1,
       "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 24.0,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
       "chassis": {
-        "texture": "car_gen_t3_px_chassis_32dir.png",
-        "frame_w": 112,
-        "frame_h": 112,
-        "ortho_scale": 8.68
+        "texture": "car_saw_t2_px_chassis_32dir.png",
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
       },
+      "collision_radius": 17,
+      "hitch_x": 2.05,
+      "hitch_z": 0.52,
+      "pivot_x": -0.26,
+      "pivot_y": 0,
+      "pivot_z": 1.76,
       "turret": {
-        "texture": "car_gen_t3_px_turret_32dir.png",
-        "frame_w": 72,
-        "frame_h": 72,
-        "ortho_scale": 5.58,
-        "pivot_x": -0.24,
-        "pivot_y": 0.0,
-        "pivot_z": 2.08
-      }
-    },
-    "car_sup_t1": {
-      "enabled": true,
-      "display_name": "支援副车 I · 战地医疗中继拖车",
-      "subtitle": "Blender 3D 像素化 32向 (76px + 1px描边) | car_sup_t1",
-      "voxel_compare_key": "car_sup_t1",
-      "pixel_art": true,
-      "directions": 32,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 13.0,
-      "chassis": {
-        "texture": "car_sup_t1_px_chassis_32dir.png",
-        "frame_w": 76,
-        "frame_h": 76,
-        "ortho_scale": 5.89
-      },
-      "turret": {
-        "texture": "car_sup_t1_px_turret_32dir.png",
-        "frame_w": 50,
-        "frame_h": 50,
-        "ortho_scale": 3.875,
-        "pivot_x": -0.18,
-        "pivot_y": 0.0,
-        "pivot_z": 1.48
+        "texture": "car_saw_t2_px_turret_32dir.png",
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": 1.49,
+        "outlet_z": 0.65
       }
     },
     "car_sup_t2": {
-      "enabled": true,
-      "display_name": "支援副车 II · 护盾棱镜中继拖车",
-      "subtitle": "Blender 3D 像素化 32向 (92px + 1px描边) | car_sup_t2",
-      "voxel_compare_key": "car_sup_t2",
       "pixel_art": true,
       "directions": 32,
       "anim_frames": 1,
       "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 17.0,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
       "chassis": {
         "texture": "car_sup_t2_px_chassis_32dir.png",
-        "frame_w": 92,
-        "frame_h": 92,
-        "ortho_scale": 7.13
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
       },
+      "collision_radius": 16,
+      "hitch_x": 2.02,
+      "hitch_z": 0.52,
+      "pivot_x": -0.22,
+      "pivot_y": 0,
+      "pivot_z": 1.76,
       "turret": {
         "texture": "car_sup_t2_px_turret_32dir.png",
-        "frame_w": 58,
-        "frame_h": 58,
-        "ortho_scale": 4.495,
-        "pivot_x": -0.22,
-        "pivot_y": 0.0,
-        "pivot_z": 1.76
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": 0.31,
+        "outlet_z": 1.64
       }
     },
-    "car_sup_t3": {
-      "enabled": true,
-      "display_name": "支援副车 III · 圣盾光棱堡垒拖车",
-      "subtitle": "Blender 3D 像素化 32向 (112px + 1px描边) | car_sup_t3",
-      "voxel_compare_key": "car_sup_t3",
+    "dps_t2": {
       "pixel_art": true,
       "directions": 32,
       "anim_frames": 1,
       "cols": 8,
-      "rows": 4,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 23.0,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
       "chassis": {
-        "texture": "car_sup_t3_px_chassis_32dir.png",
-        "frame_w": 112,
-        "frame_h": 112,
-        "ortho_scale": 8.68
+        "texture": "ram_t1_px_chassis_32dir.png",
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
       },
+      "collision_radius": 16.5,
+      "hitch_x": 2.36,
+      "hitch_z": 0.52,
+      "pivot_x": -0.86,
+      "pivot_y": 0,
+      "pivot_z": 2.06,
       "turret": {
-        "texture": "car_sup_t3_px_turret_32dir.png",
-        "frame_w": 70,
-        "frame_h": 70,
-        "ortho_scale": 5.425,
-        "pivot_x": -0.24,
-        "pivot_y": 0.0,
-        "pivot_z": 1.98
+        "texture": "dps_t2_px_turret_32dir.png",
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": 2.23,
+        "outlet_z": 0.63
+      }
+    },
+    "dps_t3": {
+      "pixel_art": true,
+      "directions": 32,
+      "anim_frames": 1,
+      "cols": 8,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
+      "chassis": {
+        "texture": "ram_t1_px_chassis_32dir.png",
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
+      },
+      "collision_radius": 16.5,
+      "hitch_x": 2.36,
+      "hitch_z": 0.52,
+      "pivot_x": -0.86,
+      "pivot_y": 0,
+      "pivot_z": 2.06,
+      "turret": {
+        "texture": "dps_t3_px_turret_32dir.png",
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": 2.04,
+        "outlet_z": 0.64
+      }
+    },
+    "eng_t2": {
+      "pixel_art": true,
+      "directions": 32,
+      "anim_frames": 1,
+      "cols": 8,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
+      "chassis": {
+        "texture": "ram_t1_px_chassis_32dir.png",
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
+      },
+      "collision_radius": 16.5,
+      "hitch_x": 2.36,
+      "hitch_z": 0.52,
+      "pivot_x": -0.86,
+      "pivot_y": 0,
+      "pivot_z": 2.06,
+      "turret": {
+        "texture": "eng_t2_px_turret_32dir.png",
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": 1.24,
+        "outlet_z": 1.12
+      }
+    },
+    "car_gun_t2": {
+      "pixel_art": true,
+      "directions": 32,
+      "anim_frames": 1,
+      "cols": 8,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
+      "chassis": {
+        "texture": "car_gun_t1_px_chassis_32dir.png",
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
+      },
+      "collision_radius": 14,
+      "hitch_x": 1.87,
+      "hitch_z": 0.52,
+      "pivot_x": -0.22,
+      "pivot_y": 0,
+      "pivot_z": 1.38,
+      "turret": {
+        "texture": "car_gun_t2_px_turret_32dir.png",
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": 2.13,
+        "outlet_z": 0.57
+      }
+    },
+    "car_saw_t3": {
+      "pixel_art": true,
+      "directions": 32,
+      "anim_frames": 1,
+      "cols": 8,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
+      "chassis": {
+        "texture": "car_gun_t1_px_chassis_32dir.png",
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
+      },
+      "collision_radius": 14,
+      "hitch_x": 1.87,
+      "hitch_z": 0.52,
+      "pivot_x": -0.22,
+      "pivot_y": 0,
+      "pivot_z": 1.38,
+      "turret": {
+        "texture": "car_saw_t3_px_turret_32dir.png",
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": 1.38,
+        "outlet_z": 1.55
+      }
+    },
+    "car_gen_t1": {
+      "pixel_art": true,
+      "directions": 32,
+      "anim_frames": 1,
+      "cols": 8,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
+      "chassis": {
+        "texture": "car_gun_t1_px_chassis_32dir.png",
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
+      },
+      "collision_radius": 14,
+      "hitch_x": 1.87,
+      "hitch_z": 0.52,
+      "pivot_x": -0.22,
+      "pivot_y": 0,
+      "pivot_z": 1.38,
+      "turret": {
+        "texture": "car_gen_t1_px_turret_32dir.png",
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": -0.09,
+        "outlet_z": 1.45
+      }
+    },
+    "car_gen_t3": {
+      "pixel_art": true,
+      "directions": 32,
+      "anim_frames": 1,
+      "cols": 8,
+      "rows": 12,
+      "tiers": 3,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
+      "chassis": {
+        "texture": "car_gun_t1_px_chassis_32dir.png",
+        "frame_w": 208,
+        "frame_h": 208,
+        "ortho_scale": 8.06
+      },
+      "collision_radius": 14,
+      "hitch_x": 1.87,
+      "hitch_z": 0.52,
+      "pivot_x": -0.22,
+      "pivot_y": 0,
+      "pivot_z": 1.38,
+      "turret": {
+        "texture": "car_gen_t3_px_turret_32dir.png",
+        "frame_w": 160,
+        "frame_h": 160,
+        "ortho_scale": 6.2,
+        "outlet_x": 0,
+        "outlet_z": 1.56
       }
     }
   },
   "enemies": {
     "zombie_walker": {
       "enabled": true,
-      "display_name": "蹒跚行尸",
-      "subtitle": "Blender 3D 像素化 16向 (36px + 1px描边) | zombie_walker",
-      "voxel_compare_key": "zombie_walker",
+      "display_name": "感染者",
       "pixel_art": true,
       "directions": 16,
       "anim_frames": 7,
       "cols": 8,
       "rows": 14,
-      "camera_tilt_deg": 38.0,
+      "camera_tilt_deg": 38,
       "world_scale": 0.528,
       "collision_radius": 6.5,
+      "walk_cycle_distance": 28,
       "chassis": {
         "texture": "zombie_walker_px_16dir.png",
         "frame_w": 36,
         "frame_h": 36,
         "ortho_scale": 2.79
-      },
-      "walk_cycle_distance": 28.0
+      }
     },
     "zombie_runner": {
       "enabled": true,
-      "display_name": "疾奔感染者",
-      "subtitle": "Blender 3D 像素化 16向 (36px + 1px描边) | zombie_runner",
-      "voxel_compare_key": "zombie_runner",
+      "display_name": "迅捷感染者",
       "pixel_art": true,
       "directions": 16,
       "anim_frames": 7,
       "cols": 8,
       "rows": 14,
-      "camera_tilt_deg": 38.0,
+      "camera_tilt_deg": 38,
       "world_scale": 0.528,
       "collision_radius": 6.5,
+      "walk_cycle_distance": 36,
       "chassis": {
         "texture": "zombie_runner_px_16dir.png",
         "frame_w": 36,
         "frame_h": 36,
         "ortho_scale": 2.79
-      },
-      "walk_cycle_distance": 36.0
+      }
     },
-    "zombie_brute": {
+    "zombie_boomer": {
       "enabled": true,
-      "display_name": "重装暴君",
-      "subtitle": "Blender 3D 像素化 16向 (52px + 1px描边) | zombie_brute",
-      "voxel_compare_key": "zombie_brute",
+      "display_name": "燃料自爆体",
       "pixel_art": true,
       "directions": 16,
       "anim_frames": 7,
       "cols": 8,
       "rows": 14,
-      "camera_tilt_deg": 38.0,
+      "camera_tilt_deg": 38,
       "world_scale": 0.528,
-      "collision_radius": 11.5,
-      "chassis": {
-        "texture": "zombie_brute_px_16dir.png",
-        "frame_w": 52,
-        "frame_h": 52,
-        "ortho_scale": 4.03
-      },
-      "walk_cycle_distance": 34.0
-    },
-    "zombie_boomer": {
-      "enabled": true,
-      "display_name": "自爆油罐怪",
-      "subtitle": "Blender 3D 像素化 16向 (44px + 1px描边) | zombie_boomer",
-      "voxel_compare_key": "zombie_boomer",
-      "pixel_art": true,
-      "directions": 16,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 2,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 9.0,
+      "collision_radius": 9,
+      "walk_cycle_distance": 28,
       "chassis": {
         "texture": "zombie_boomer_px_16dir.png",
         "frame_w": 44,
@@ -783,17 +443,16 @@
     },
     "zombie_spitter": {
       "enabled": true,
-      "display_name": "酸液喷吐怪",
-      "subtitle": "Blender 3D 像素化 16向 (40px + 1px描边) | zombie_spitter",
-      "voxel_compare_key": "zombie_spitter",
+      "display_name": "酸液喷吐体",
       "pixel_art": true,
       "directions": 16,
-      "anim_frames": 1,
+      "anim_frames": 7,
       "cols": 8,
-      "rows": 2,
-      "camera_tilt_deg": 38.0,
+      "rows": 14,
+      "camera_tilt_deg": 38,
       "world_scale": 0.528,
       "collision_radius": 7.5,
+      "walk_cycle_distance": 31,
       "chassis": {
         "texture": "zombie_spitter_px_16dir.png",
         "frame_w": 40,
@@ -801,90 +460,83 @@
         "ortho_scale": 3.1
       }
     },
-    "zombie_parasite": {
+    "zombie_brute": {
       "enabled": true,
-      "display_name": "攀附寄生怪",
-      "subtitle": "Blender 3D 像素化 16向 (32px + 1px描边) | zombie_parasite",
-      "voxel_compare_key": "zombie_parasite",
-      "pixel_art": true,
-      "directions": 16,
-      "anim_frames": 1,
-      "cols": 8,
-      "rows": 2,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 6.2,
-      "chassis": {
-        "texture": "zombie_parasite_px_16dir.png",
-        "frame_w": 32,
-        "frame_h": 32,
-        "ortho_scale": 2.48
-      }
-    },
-    "zombie_charger": {
-      "enabled": true,
-      "display_name": "重角冲锋者",
-      "subtitle": "3D 像素化 16向 (48px + 1px描边) | zombie_charger",
-      "voxel_compare_key": "zombie_charger",
+      "display_name": "重型突变体",
       "pixel_art": true,
       "directions": 16,
       "anim_frames": 7,
       "cols": 8,
       "rows": 14,
-      "camera_tilt_deg": 38.0,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.528,
+      "collision_radius": 11.5,
+      "walk_cycle_distance": 34,
+      "chassis": {
+        "texture": "zombie_brute_px_16dir.png",
+        "frame_w": 52,
+        "frame_h": 52,
+        "ortho_scale": 4.03
+      }
+    },
+    "zombie_charger": {
+      "enabled": true,
+      "display_name": "冲锋者",
+      "pixel_art": true,
+      "directions": 16,
+      "anim_frames": 7,
+      "cols": 8,
+      "rows": 14,
+      "camera_tilt_deg": 38,
       "world_scale": 0.528,
       "collision_radius": 9.5,
+      "walk_cycle_distance": 32,
       "chassis": {
         "texture": "zombie_charger_px_16dir.png",
         "frame_w": 48,
         "frame_h": 48,
         "ortho_scale": 3.72
-      },
-      "walk_cycle_distance": 32.0
+      }
     },
     "corrupted_siege_beast": {
       "enabled": true,
       "display_name": "腐化重炮兽",
       "pixel_art": true,
       "directions": 16,
-      "anim_frames": 1,
+      "anim_frames": 7,
       "cols": 8,
-      "rows": 2,
-      "camera_tilt_deg": 38.0,
-      "world_scale": 0.528,
-      "collision_radius": 23.0,
+      "rows": 14,
+      "camera_tilt_deg": 38,
+      "world_scale": 0.264,
+      "collision_radius": 23,
+      "walk_cycle_distance": 64,
       "chassis": {
         "texture": "corrupted_siege_beast_body_16dir.png",
-        "frame_w": 116,
-        "frame_h": 116,
-        "ortho_scale": 9.0
+        "frame_w": 232,
+        "frame_h": 232,
+        "ortho_scale": 9
       },
       "turret": {
         "texture": "corrupted_siege_beast_cannon_16dir.png",
-        "frame_w": 116,
-        "frame_h": 116,
+        "frame_w": 232,
+        "frame_h": 232,
         "pivot_x": -0.35,
+        "pivot_y": 0,
         "pivot_z": 2.0
       }
     }
   },
   "scrap_pile": {
-    "enabled": true,
-    "display_name": "掉落废料堆",
-    "subtitle": "Blender 3D 像素化 4向 (28px + 1px描边) | scrap_pile",
-    "voxel_compare_key": "scrap_pile",
     "pixel_art": true,
     "directions": 4,
-    "anim_frames": 1,
     "cols": 4,
     "rows": 1,
-    "camera_tilt_deg": 38.0,
-    "world_scale": 0.528,
-    "collision_radius": 6.0,
+    "camera_tilt_deg": 38,
+    "world_scale": 0.264,
     "chassis": {
       "texture": "scrap_pile_px_4dir.png",
-      "frame_w": 28,
-      "frame_h": 28,
+      "frame_w": 56,
+      "frame_h": 56,
       "ortho_scale": 2.17
     }
   }

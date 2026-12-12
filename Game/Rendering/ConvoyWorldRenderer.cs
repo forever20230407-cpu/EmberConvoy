@@ -33,8 +33,8 @@ public partial class ConvoyWorldRenderer : Node2D
         MountSocketDef Socket,
         MountModuleInstance? Module);
 
-    private static readonly Vector2 SunShadowOffset = new(3.5f, 4.5f);
-    private static readonly Color ShadowColor = new(0.06f, 0.04f, 0.03f, 0.36f);
+    private static readonly Vector2 SunShadowOffset = new(-5.2f, 4.1f);
+    private static readonly Color ShadowColor = new(0.065f, 0.058f, 0.086f, 0.42f);
 
     private SpriteAssetLibrary _library = null!;
     private IReadOnlyList<ConvoyUnit> _units = Array.Empty<ConvoyUnit>();
@@ -100,6 +100,17 @@ public partial class ConvoyWorldRenderer : Node2D
             }
             else
             {
+                if (cmd.Asset == _library.ScrapPile)
+                {
+                    DrawLine(cmd.Position + new Vector2(-5, 2), cmd.Position + new Vector2(4, 2), ShadowColor, 4f);
+                    float glint = Mathf.Max(0f, Mathf.Sin(_elapsedTime * 3.8f + cmd.Position.X)) ;
+                    if (glint > .8f)
+                    {
+                        Vector2 at = cmd.Position + new Vector2(3, -5);
+                        DrawLine(at - Vector2.Right * 1.5f, at + Vector2.Right * 1.5f, new Color("e3aa58"), 1f);
+                        DrawLine(at - Vector2.Up * 1.8f, at + Vector2.Up * 1.8f, new Color("ffedb8"), .87f);
+                    }
+                }
                 DrawSprite(
                     cmd.Asset,
                     cmd.Position,
@@ -276,14 +287,14 @@ public partial class ConvoyWorldRenderer : Node2D
 
         Vector2 center = enemy.Position + tremor + new Vector2(0f, stride * baseScale);
         _drawQueue.Add(new SpriteDrawCommand(enemy.Position.Y, asset, center, enemy.Angle, boss.Aim,
-            Recoil: 0f, scale, AnimFrame: 0, tint));
+            Recoil: 0f, scale, GetEnemyAnimationFrame(enemy, asset, 0), tint));
 
         float flashAlpha = boss.ComputeDeathFlashOverlay(out Color flashColor);
         if (flashAlpha > 0.01f && _library.BossFlashMask is { } flashMask)
         {
             Color overlayTint = new(flashColor.R, flashColor.G, flashColor.B, flashAlpha * bodyAlpha);
             _drawQueue.Add(new SpriteDrawCommand(enemy.Position.Y + 0.01f, flashMask, center, enemy.Angle, boss.Aim,
-                Recoil: 0f, scale, AnimFrame: 0, overlayTint));
+                Recoil: 0f, scale, GetEnemyAnimationFrame(enemy, asset, 0), overlayTint));
         }
     }
 
@@ -303,7 +314,7 @@ public partial class ConvoyWorldRenderer : Node2D
                 continue;
             }
 
-            float bobOffsetY = -1.5f + Mathf.Sin(_elapsedTime * 7f + scrap.Position.X * 0.1f) * 1.4f;
+            float bobOffsetY = -1.1f + Mathf.Sin(_elapsedTime * 4.5f + scrap.Position.X * .1f) * .68f;
             _drawQueue.Add(new SpriteDrawCommand(
                 scrap.Position.Y - 2f,
                 scrapAsset,
@@ -571,7 +582,7 @@ public partial class ConvoyWorldRenderer : Node2D
                 + new Vector2(enemy.JumpZ * 0.18f, enemy.JumpZ * 0.12f);
             float shadowScale = Mathf.Max(0.45f, 1f - enemy.JumpZ * 0.015f);
 
-            DrawSprite(asset, shadowPos, enemy.Angle, enemy.Angle, 0f, shadowScale, 0, ShadowColor);
+            DrawSprite(asset, shadowPos, enemy.Angle, enemy.Angle, 0f, shadowScale, GetEnemyAnimationFrame(enemy, asset, i), ShadowColor);
         }
 
         if (_boss is { IsBodyVisible: true } boss &&
@@ -586,7 +597,7 @@ public partial class ConvoyWorldRenderer : Node2D
                     + boss.ComputeDeathTremorOffset() * 0.45f
                     + SunShadowOffset * (0.72f * bossScale);
                 Color bossShadow = new(ShadowColor.R, ShadowColor.G, ShadowColor.B, ShadowColor.A * shadowAlpha);
-                DrawSprite(bossAsset, shadowPos, boss.Entity.Angle, boss.Aim, 0f, bossScale, 0, bossShadow);
+                DrawSprite(bossAsset, shadowPos, boss.Entity.Angle, boss.Aim, 0f, bossScale, GetEnemyAnimationFrame(boss.Entity, bossAsset, 0), bossShadow);
             }
         }
 
@@ -602,6 +613,13 @@ public partial class ConvoyWorldRenderer : Node2D
         }
     }
 
+    private Vector2 HitchPin(ConvoyUnit unit, float side)
+    {
+        if (!_library.Vehicles.TryGetValue(unit.ChassisAssetKey, out var hull)) return unit.Position;
+        return unit.Position + Vector2.Up * unit.BounceZ +
+            SpriteAssetLibrary.ProjectLocal(unit, hull, side * hull.HitchX, 0f, hull.HitchZ);
+    }
+
     private void DrawRigidHitchCouplers()
     {
         if (_units.Count < 2)
@@ -610,8 +628,8 @@ public partial class ConvoyWorldRenderer : Node2D
         }
 
         var darkMetal = new Color(0.11f, 0.12f, 0.14f, 0.98f);
-        var gunMetal = new Color(0.28f, 0.31f, 0.37f, 0.98f);
-        var brightSteel = new Color(0.66f, 0.72f, 0.80f, 0.94f);
+        var gunMetal = new Color(0.32f, 0.29f, 0.27f, 0.98f);
+        var brightSteel = new Color(0.68f, 0.63f, 0.54f, 0.94f);
         var brassPin = new Color(0.92f, 0.76f, 0.34f, 0.98f);
         Vector2 shadowOffset = SunShadowOffset * 0.55f + new Vector2(0f, 3f);
 
@@ -630,8 +648,8 @@ public partial class ConvoyWorldRenderer : Node2D
                 continue;
             }
 
-            Vector2 rearPos = prevAlive.GetRearHitchWorldPos() + new Vector2(0f, -prevAlive.BounceZ - 3.2f);
-            Vector2 frontPos = currUnit.GetFrontHitchWorldPos() + new Vector2(0f, -currUnit.BounceZ - 3.2f);
+            Vector2 rearPos = HitchPin(prevAlive, -1f);
+            Vector2 frontPos = HitchPin(currUnit, 1f);
             Vector2 span = frontPos - rearPos;
             Vector2 dir = span.Length() > 0.5f ? span.Normalized() : -Vector2.FromAngle(prevAlive.Angle);
             Vector2 perp = dir.Orthogonal();
@@ -652,6 +670,10 @@ public partial class ConvoyWorldRenderer : Node2D
             DrawLine(rearPos, frontPos, darkMetal, 2.4f * gaugeScale);
             DrawLine(rearPos + new Vector2(0f, -0.5f), frontPos + new Vector2(0f, -0.5f), brightSteel, 1.2f * gaugeScale);
 
+            Vector2 sleeve = (rearPos + frontPos) * .5f;
+            DrawLine(sleeve - dir * 1.9f, sleeve + dir * 1.9f, darkMetal, 6.7f * gaugeScale);
+            DrawLine(sleeve - dir * 1.6f, sleeve + dir * 1.6f, new Color("89513a"), 5.5f * gaugeScale);
+            DrawLine(sleeve - perp * 2.6f, sleeve + perp * 2.6f, brightSteel, 1f);
             DrawCircle(rearPos, 3.6f * gaugeScale, darkMetal);
             DrawCircle(rearPos, 2.4f * gaugeScale, brightSteel);
             DrawCircle(frontPos, 3.2f * gaugeScale, darkMetal);
@@ -667,126 +689,64 @@ public partial class ConvoyWorldRenderer : Node2D
         }
     }
 
-    /// <summary>
-    /// 分层绘制模块化车队单位：
-    /// 主车按 底盘装饰 → 车身图集 → 车头前装 → 独立炮台 拼装；
-    /// 车厢先绘制底板图集，再按 38° 俯视深度绘制装载位模块（机枪/发电机/辅助塔）。
-    /// </summary>
     private void DrawModularConvoyUnit(
-        ConvoyUnit unit,
-        PrerenderSpriteAsset chassisAsset,
-        Vector2 position,
-        Color tint,
-        bool isShadowPass = false)
+        ConvoyUnit unit, PrerenderSpriteAsset chassisAsset, Vector2 position, Color tint, bool isShadowPass = false)
     {
-        float extraScale = unit.VisualScale;
         int bodyDirIndex = chassisAsset.AngleToDirIndex(unit.Angle);
-        float snappedBodyAngle = chassisAsset.DirIndexToAngle(bodyDirIndex) + unit.VisualSlipAngle;
+        float body = chassisAsset.DirIndexToAngle(bodyDirIndex);
+        int tier = unit.Hull?.Tier ?? unit.DisplayTier;
+        DrawChassisSprite(chassisAsset, position, bodyDirIndex, unit.VisualScale, 0, tint, unit.VisualSlipAngle, tier);
 
-        // 1. 绘制整车/车厢底板 32 向像素精灵
-        DrawChassisSprite(chassisAsset, position, bodyDirIndex, extraScale, animFrame: 0, tint, unit.VisualSlipAngle);
-
-        // 2. 主车：只绘制独立装配的顶置炮台 32 向精灵（底盘与车头仅保留数值与被动效果）
         if (unit.IsMainTractor)
         {
-            string turretKey = unit.TractorTurretAssetKey ?? unit.ChassisAssetKey;
-            if (_library.Vehicles.TryGetValue(turretKey, out PrerenderSpriteAsset? turretAsset) &&
-                turretAsset.TurretTexture != null)
-            {
-                Vector2 turretOffset = chassisAsset.ComputeTurretOffset(
-                    snappedBodyAngle,
-                    unit.TurretAngle,
-                    isShadowPass ? 0f : unit.TurretRecoil,
-                    extraScale);
-                Vector2 turretDrawSize = turretAsset.ComputeTurretDrawSize(extraScale);
-                var turretDestRect = new Rect2(position + turretOffset - turretDrawSize * 0.5f, turretDrawSize);
-                int turretDirIndex = turretAsset.AngleToDirIndex(unit.TurretAngle);
-
-                DrawTextureRectRegion(
-                    turretAsset.TurretTexture,
-                    turretDestRect,
-                    turretAsset.GetTurretSrcRect(turretDirIndex),
-                    tint);
-            }
-
+            DrawAttachment(unit, chassisAsset, -1, position, tint, isShadowPass);
             return;
         }
-
-        // 3. 挂接车厢：按 38° 投影深度排序绘制各个装载位上的机枪/发电机/辅助模块
-        if (unit.Hull == null)
-        {
-            return;
-        }
-
-        MountSocketDef[] sockets = unit.Hull.Def.Sockets;
+        if (unit.Hull == null) return;
         _socketSortBuffer.Clear();
-        for (int s = 0; s < sockets.Length; s++)
+        var sockets = unit.Hull.Def.Sockets;
+        for (int i = 0; i < sockets.Length; i++)
         {
-            MountSocketDef socket = sockets[s];
-            MountModuleInstance? mod = s < unit.MountedModules.Length ? unit.MountedModules[s] : null;
-            float depthY = chassisAsset.ComputeSocketDepthY(socket.LocalX, socket.LocalY, snappedBodyAngle);
-            _socketSortBuffer.Add(new SocketDrawEntry(depthY, s, socket, mod));
+            var socket = sockets[i];
+            float depth = chassisAsset.ComputeSocketDepthY(socket.LocalX, socket.LocalY, body + unit.VisualSlipAngle);
+            _socketSortBuffer.Add(new SocketDrawEntry(depth, i, socket, unit.MountedModules[i]));
         }
-
         if (_socketSortBuffer.Count > 1)
-        {
             _socketSortBuffer.Sort((a, b) => a.DepthY.CompareTo(b.DepthY));
-        }
-
-        for (int k = 0; k < _socketSortBuffer.Count; k++)
+        foreach (var entry in _socketSortBuffer)
         {
-            SocketDrawEntry entry = _socketSortBuffer[k];
-            MountSocketDef socket = entry.Socket;
-            MountModuleInstance? mod = entry.Module;
-
-            float aimAngle = mod != null ? mod.TurretAngle : unit.Angle;
-            float recoil = (!isShadowPass && mod != null) ? mod.TurretRecoil : 0f;
-            Vector2 socketOffset = chassisAsset.ComputeSocketOffset(
-                socket.LocalX,
-                socket.LocalY,
-                socket.LocalZ,
-                snappedBodyAngle,
-                aimAngle,
-                recoil,
-                extraScale);
-            Vector2 socketWorldPos = position + socketOffset;
-
-            if (mod == null)
+            if (entry.Module != null)
             {
-                // 空装载位绘制工业圆形底座，提示该车厢尚有空槽可装机枪/发电机
-                if (!isShadowPass)
-                {
-                    DrawCircle(socketWorldPos, 4.4f * extraScale, new Color(0.08f, 0.10f, 0.13f, 0.85f));
-                    DrawArc(socketWorldPos, 4.4f * extraScale, 0f, Mathf.Tau, 14, new Color(0.45f, 0.56f, 0.66f, 0.72f), 1.1f);
-                    DrawLine(socketWorldPos + new Vector2(-2.2f, 0f), socketWorldPos + new Vector2(2.2f, 0f), new Color(0.65f, 0.76f, 0.86f, 0.65f), 1.0f);
-                    DrawLine(socketWorldPos + new Vector2(0f, -2.2f), socketWorldPos + new Vector2(0f, 2.2f), new Color(0.65f, 0.76f, 0.86f, 0.65f), 1.0f);
-                }
+                DrawAttachment(unit, chassisAsset, entry.SocketIndex, position, tint, isShadowPass);
                 continue;
             }
-
-            if (!isShadowPass && mod.Def.Category == ModuleCategory.Generator)
-            {
-                float pulse = 0.5f + 0.5f * Mathf.Sin(_elapsedTime * 10f + entry.SocketIndex * 2.1f);
-                Color glow = mod.Def.AccentColor;
-                glow.A = 0.22f + pulse * 0.24f;
-                DrawCircle(socketWorldPos, (5.5f + pulse * 2.2f) * extraScale, glow);
-            }
-
-            if (_library.Vehicles.TryGetValue(mod.Def.VisualTurretAssetKey, out PrerenderSpriteAsset? modAsset) &&
-                modAsset.TurretTexture != null)
-            {
-                float moduleScale = extraScale * socket.Scale * (1f + (mod.Tier - 1) * 0.06f);
-                Vector2 drawSize = modAsset.ComputeTurretDrawSize(moduleScale);
-                var destRect = new Rect2(socketWorldPos - drawSize * 0.5f, drawSize);
-                int dirIndex = modAsset.AngleToDirIndex(mod.Def.RotatesIndependently ? mod.TurretAngle : unit.Angle);
-
-                DrawTextureRectRegion(
-                    modAsset.TurretTexture,
-                    destRect,
-                    modAsset.GetTurretSrcRect(dirIndex),
-                    tint);
-            }
+            if (isShadowPass) continue;
+            var s = entry.Socket;
+            var center = position + SpriteAssetLibrary.ProjectLocal(unit, chassisAsset, s.LocalX, s.LocalY, s.LocalZ);
+            var ink = new Color("b69869");
+            DrawLine(center - Vector2.Right * 1.8f, center + Vector2.Right * 1.8f, ink, .85f);
+            DrawLine(center - Vector2.Up * 1.5f, center + Vector2.Up * 1.5f, ink, .85f);
         }
+    }
+
+    private void DrawAttachment(ConvoyUnit unit, PrerenderSpriteAsset hull, int index, Vector2 position, Color tint, bool shadow)
+    {
+        if (_library.ResolveMount(unit, hull, index) is not { } pose) return;
+        var asset = pose.Asset;
+        Vector2 size = asset.ComputeTurretDrawSize(pose.Scale);
+        Vector2 center = position + pose.Offset;
+        Rect2 source = asset.GetTurretSrcRect(pose.Direction, pose.Tier);
+        if (shadow)
+        {
+            center += SunShadowOffset * pose.Scale;
+        }
+        else
+        {
+            // 局部遮光连接转座与甲板，不把炮口阴影染到远处路面。
+            DrawTextureRectRegion(asset.TurretTexture!, new Rect2(center + new Vector2(-1.1f, 1.45f) - size * .5f, size),
+                source, new Color(.08f, .06f, .10f, .32f));
+        }
+        DrawTextureRectRegion(asset.TurretTexture!, new Rect2(center - size * .5f, size), source, tint);
     }
 
     private void DrawChassisSprite(
@@ -796,7 +756,8 @@ public partial class ConvoyWorldRenderer : Node2D
         float extraScale,
         int animFrame,
         Color tint,
-        float visualSlipAngle = 0f)
+        float visualSlipAngle = 0f,
+        int tier = 1)
     {
         Vector2 chassisDrawSize = new Vector2(asset.ChassisFrameW, asset.ChassisFrameH) * (asset.WorldScale * extraScale);
         var chassisDestRect = new Rect2(position - chassisDrawSize * 0.5f, chassisDrawSize);
@@ -810,7 +771,7 @@ public partial class ConvoyWorldRenderer : Node2D
         DrawTextureRectRegion(
             asset.ChassisTexture,
             chassisDestRect,
-            asset.GetChassisSrcRect(bodyDirIndex, animFrame),
+            asset.GetChassisSrcRect(bodyDirIndex, animFrame, tier),
             tint);
 
         if (rotateChassis)

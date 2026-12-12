@@ -443,7 +443,7 @@ public partial class ShopOverlay : CanvasLayer
         HBoxContainer summaryRow = PixelUi.AddChildNode(_tractorColumn, PixelUi.CreateHBox(8));
         AddPreviewFrame(
             summaryRow,
-            GetCompositePreview(unit.ChassisAssetKey, unit.TractorTurretAssetKey),
+            GetCompositePreview(unit.ChassisAssetKey, unit.TractorTurretAssetKey, unit.DisplayTier),
             56f,
             PixelUi.EmberCore);
 
@@ -608,7 +608,7 @@ public partial class ShopOverlay : CanvasLayer
         previewBtn.AddThemeStyleboxOverride("hover", PixelUi.CreateFlatBox(previewBg.Lightened(0.10f), Colors.White, 2, 0f, 0f));
         previewBtn.AddThemeStyleboxOverride("pressed", PixelUi.CreateFlatBox(previewBg.Darkened(0.06f), hull.Def.AccentColor, 2, 0f, 0f));
 
-        if (GetChassisPreview(hull.Def.VisualAssetKey) is { } chassisTex)
+        if (GetChassisPreview(hull.Def.VisualAssetKey, hull.Tier) is { } chassisTex)
         {
             previewBtn.AddChild(new TextureRect
             {
@@ -771,7 +771,7 @@ public partial class ShopOverlay : CanvasLayer
         }
         else
         {
-            if (GetTurretPreview(mod.Def.VisualTurretAssetKey) is { } modTex)
+            if (GetTurretPreview(mod.Def.VisualTurretAssetKey, mod.Tier) is { } modTex)
             {
                 socketBtn.AddChild(new TextureRect
                 {
@@ -1042,8 +1042,8 @@ public partial class ShopOverlay : CanvasLayer
         // 中部：预览图 + 名称 + 词条 + 核心数值
         HBoxContainer midRow = PixelUi.AddChildNode(body, PixelUi.CreateHBox(7));
         Texture2D? iconTex = offer.IsTurretPreview
-            ? GetTurretPreview(offer.VisualAssetKey)
-            : GetChassisPreview(offer.VisualAssetKey);
+            ? GetTurretPreview(offer.VisualAssetKey, offer.Tier)
+            : GetChassisPreview(offer.VisualAssetKey, offer.Tier);
         AddPreviewFrame(midRow, iconTex, 48f, offer.Sold ? PixelUi.ArmorTrim : accent, offer.Sold);
 
         VBoxContainer infoCol = PixelUi.AddChildNode(midRow, PixelUi.CreateVBox(2, expandHorizontal: true));
@@ -1233,11 +1233,11 @@ public partial class ShopOverlay : CanvasLayer
         return null;
     }
 
-    private Texture2D? GetCompositePreview(string chassisKey, string? turretKey)
+    private Texture2D? GetCompositePreview(string chassisKey, string? turretKey, int tier)
     {
-        string cacheKey = $"comp:{chassisKey}:{turretKey ?? "none"}";
+        string cacheKey = $"{tier}:comp:{chassisKey}:{turretKey ?? "none"}";
         if (!_previewCache.TryGetValue(cacheKey, out Texture2D? tex) &&
-            _library.BuildCompositeVehiclePreview(chassisKey, turretKey, 4) is { } built)
+            _library.BuildCompositeVehiclePreview(chassisKey, turretKey, 4, tier) is { } built)
         {
             _previewCache[cacheKey] = built;
             tex = built;
@@ -1245,11 +1245,11 @@ public partial class ShopOverlay : CanvasLayer
         return tex;
     }
 
-    private Texture2D? GetChassisPreview(string chassisKey)
+    private Texture2D? GetChassisPreview(string chassisKey, int tier)
     {
-        string cacheKey = $"ch:{chassisKey}";
+        string cacheKey = $"{tier}:ch:{chassisKey}";
         if (!_previewCache.TryGetValue(cacheKey, out Texture2D? tex) &&
-            _library.BuildChassisOnlyPreview(chassisKey, 4) is { } built)
+            _library.BuildChassisOnlyPreview(chassisKey, 4, tier) is { } built)
         {
             _previewCache[cacheKey] = built;
             tex = built;
@@ -1257,11 +1257,11 @@ public partial class ShopOverlay : CanvasLayer
         return tex;
     }
 
-    private Texture2D? GetTurretPreview(string turretKey)
+    private Texture2D? GetTurretPreview(string turretKey, int tier)
     {
-        string cacheKey = $"tu:{turretKey}";
+        string cacheKey = $"{tier}:tu:{turretKey}";
         if (!_previewCache.TryGetValue(cacheKey, out Texture2D? tex) &&
-            _library.BuildTurretOnlyPreview(turretKey, 4) is { } built)
+            _library.BuildTurretOnlyPreview(turretKey, 4, tier) is { } built)
         {
             _previewCache[cacheKey] = built;
             tex = built;

@@ -28,6 +28,12 @@ public sealed class PrerenderSpriteAsset
     public float WorldScale { get; init; } = 0.528f;
     public bool PixelArt { get; init; } = true;
 
+    public int Tiers { get; init; } = 1;
+    public float HitchX { get; init; }
+    public float HitchZ { get; init; }
+    public float OutletX { get; init; }
+    public float OutletZ { get; init; }
+
     public bool HasTurret => TurretTexture != null;
 
     public int AngleToDirIndex(float radians)
@@ -51,8 +57,9 @@ public sealed class PrerenderSpriteAsset
         return dirIndex / (float)Directions * Mathf.Tau;
     }
 
-    public Rect2 GetTurretSrcRect(int dirIndex)
+    public Rect2 GetTurretSrcRect(int dirIndex, int tier = 1)
     {
+        dirIndex += (Mathf.Clamp(tier, 1, Tiers) - 1) * Directions;
         float srcX = (dirIndex % Cols) * TurretFrameW;
         float srcY = (dirIndex / Cols) * TurretFrameH;
         return new Rect2(srcX, srcY, TurretFrameW, TurretFrameH);
@@ -63,12 +70,13 @@ public sealed class PrerenderSpriteAsset
         return new Vector2(TurretFrameW, TurretFrameH) * (WorldScale * extraScale);
     }
 
-    public Rect2 GetChassisSrcRect(int dirIndex, int animFrame = 0)
+    public Rect2 GetChassisSrcRect(int dirIndex, int animFrame = 0, int tier = 1)
     {
         int frameIndex = AnimFrames > 1
             ? Mathf.PosMod(animFrame, AnimFrames) * Directions + dirIndex
             : dirIndex;
 
+        frameIndex += (Mathf.Clamp(tier, 1, Tiers) - 1) * Directions * AnimFrames;
         float srcX = (frameIndex % Cols) * ChassisFrameW;
         float srcY = (frameIndex / Cols) * ChassisFrameH;
         return new Rect2(srcX, srcY, ChassisFrameW, ChassisFrameH);
